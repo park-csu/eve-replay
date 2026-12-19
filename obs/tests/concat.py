@@ -47,7 +47,7 @@ def check_packets(replay, recording, merged):
     return len(result[0])
 
 
-def create_clip(path, tracks, color, width=160, priming=False):
+def create_clip(path, tracks, color, width=160, priming=False, coder=None):
     args = [
         "ffmpeg",
         "-nostdin",
@@ -66,6 +66,8 @@ def create_clip(path, tracks, color, width=160, priming=False):
         "0:v",
     ] + ["-map", "1:a"] * tracks
     args += ["-c:v", "ffv1", "-c:a", "aac"]
+    if coder is not None:
+        args += ["-level:v", "3", "-coder:v", str(coder)]
     if priming:
         args += ["-avoid_negative_ts", "disabled"]
     else:
@@ -128,6 +130,16 @@ def verify(binary, flatpak):
         create_clip(live, 2, "blue", width=192)
         run("cleanup", success=False)
         assert replay.exists() and live.exists() and not merged.exists()
+        # Decoder configuration is stored in the MKV track header. These
+        # inputs have identical codec IDs, dimensions and audio layouts.
+        create_clip(replay, 2, "yellow", coder=0)
+        create_clip(live, 2, "blue", coder=1)
+        originals = replay.read_bytes(), live.read_bytes()
+        for mode in [(), ("cleanup",)]:
+            run(*mode, success=False)
+            assert (replay.read_bytes(), live.read_bytes()) == originals
+            assert not merged.exists()
+        print("Incompatible codec headers rejected with both originals intact")
         live.write_bytes(b"not a movie")
         run("cleanup", success=False)
         assert replay.exists() and live.read_bytes() == b"not a movie" and not merged.exists()

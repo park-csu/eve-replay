@@ -39,6 +39,7 @@ static const char source_id[] = "fightrecorder-source";
 
 struct recording_tuple {
 	char *replay;
+	char *first_recording;
 	char *recording;
 	char *directory;
 	bool cleanup;
@@ -68,7 +69,8 @@ static struct {
 	int recent;
 	bool active, always, concat, cleanup;
 	bool own_buffer, starting_buffer, replay_busy;
-	bool starting, started_recording, confirmed, stopping, awaiting_replay;
+	bool requesting, starting, started_recording, confirmed, stopping;
+	bool awaiting_replay, pending_combat;
 	uint64_t grace_ms, stop_at, start_deadline, replay_deadline,
 		buffer_deadline, idle_since;
 	char *output;
@@ -89,6 +91,7 @@ static void free_tuple(struct recording_tuple *clips)
 {
 	if (clips) {
 		bfree(clips->replay);
+		bfree(clips->first_recording);
 		bfree(clips->recording);
 		bfree(clips->directory);
 		bfree(clips);
@@ -147,17 +150,22 @@ static void save_replay_buffer_start_recording(void)
 	recorder.confirmed = false;
 	recorder.stopping = false;
 	recorder.start_deadline = now_ms() + 15000;
+	// OBS may dispatch RECORDING_STARTED before recording_start returns.
+	recorder.clips = bzalloc(sizeof(*recorder.clips));
 	obs_log(LOG_INFO, "Combat detected. Starting recording.");
+	recorder.requesting = true;
 	obs_frontend_recording_start();
+	recorder.requesting = false;
 
 	if (recorder.started_recording && obs_frontend_replay_buffer_active() &&
 	    !recorder.replay_busy) {
-		recorder.clips = bzalloc(sizeof(*recorder.clips));
 		recorder.clips->directory = bstrdup(recorder.output);
 		recorder.clips->cleanup = recorder.cleanup;
 		recorder.awaiting_replay = true;
 		recorder.replay_deadline = now_ms() + 30000;
 		obs_frontend_replay_buffer_save();
+	} else {
+		finish_tuple();
 	}
 }
 
@@ -242,9 +250,20 @@ static void observe(void *param)
 	}
 	if (sample.combat && recorder.active) {
 		recorder.stop_at = now + recorder.grace_ms;
-		save_replay_buffer_start_recording();
-	} else if (now >= recorder.stop_at) {
+		// A new fight can start while OBS is closing the previous file.
+		// Keep the event until that recording and its replay are paired.
+		recorder.pending_combat =
+			(recorder.started_recording && recorder.stopping) ||
+			(!recorder.started_recording &&
+			 recorder.awaiting_replay);
+	}
+	if (now >= recorder.stop_at) {
+		recorder.pending_combat = false;
 		stop_recording();
+	} else if ((sample.combat || recorder.pending_combat) &&
+		   !recorder.stopping && !recorder.awaiting_replay) {
+		recorder.pending_combat = false;
+		save_replay_buffer_start_recording();
 	}
 }
 
@@ -345,6 +364,7 @@ static void apply_settings(obs_data_t *settings)
 	recorder.idle_since = 0;
 	recorder.recent = -2;
 	if (!active) {
+		recorder.pending_combat = false;
 		stop_recording();
 		stop_own_buffer();
 		return;
@@ -477,12 +497,22 @@ static void source_defaults_frontend_event_cb(enum obs_frontend_event event,
 		return;
 	switch (event) {
 	case OBS_FRONTEND_EVENT_RECORDING_STARTING:
+		// OBS announces STARTING synchronously on the frontend thread.
+		// A later manual start after a failed request is not ours.
+		if (recorder.started_recording && !recorder.requesting) {
+			recorder.started_recording = recorder.confirmed = false;
+			finish_tuple();
+		}
 		recorder.starting = true;
 		recorder.start_deadline = now_ms() + 15000;
 		break;
 	case OBS_FRONTEND_EVENT_RECORDING_STARTED:
 		recorder.starting = false;
 		recorder.confirmed = recorder.started_recording;
+		if (recorder.confirmed && recorder.clips &&
+		    !recorder.clips->first_recording)
+			recorder.clips->first_recording =
+				obs_frontend_get_last_recording();
 		if (!recorder.active)
 			stop_recording();
 		break;
@@ -495,8 +525,18 @@ static void source_defaults_frontend_event_cb(enum obs_frontend_event event,
 		    recorder.clips) {
 			recorder.clips->recording =
 				obs_frontend_get_last_recording();
-			if (!recorder.awaiting_replay)
+			const char *first = recorder.clips->first_recording;
+			const char *last = recorder.clips->recording;
+			if (!first || !*first || !last || strcmp(first, last)) {
+				// With OBS file splitting, last is only the final segment.
+				obs_log(LOG_WARNING,
+					"Recording path changed or unavailable. Skipped merge and kept all clips.");
+				free_tuple(recorder.clips);
+				recorder.clips = NULL;
+				recorder.awaiting_replay = false;
+			} else if (!recorder.awaiting_replay) {
 				finish_tuple();
+			}
 		} else if (recorder.started_recording) {
 			finish_tuple();
 		}

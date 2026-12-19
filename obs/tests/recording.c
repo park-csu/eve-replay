@@ -19,9 +19,11 @@
 	} while (0)
 
 static uint64_t clock_ms;
-static bool manual, fake_buffer;
+static bool manual, fake_buffer, immediate;
+static const char *recorded_path;
 static char actions[32];
 static void *queued;
+static void event(enum obs_frontend_event e);
 
 static void action(char value)
 {
@@ -39,14 +41,22 @@ static bool enqueue(void *clips)
 	return true;
 }
 
+static void start(void)
+{
+	action('R');
+	event(OBS_FRONTEND_EVENT_RECORDING_STARTING);
+	if (immediate)
+		event(OBS_FRONTEND_EVENT_RECORDING_STARTED);
+}
+
 #define os_gettime_ns() (clock_ms * 1000000)
 #define obs_frontend_recording_active() (manual)
-#define obs_frontend_recording_start() action('R')
+#define obs_frontend_recording_start() start()
 #define obs_frontend_recording_stop() action('T')
 #define obs_frontend_replay_buffer_active() (fake_buffer)
 #define obs_frontend_replay_buffer_save() action('S')
 #define obs_frontend_replay_buffer_stop() action('B')
-#define obs_frontend_get_last_recording() bstrdup("main.mkv")
+#define obs_frontend_get_last_recording() bstrdup(recorded_path)
 #define obs_frontend_get_last_replay() bstrdup("replay.mkv")
 #define os_task_queue_queue_task(queue, task, param) enqueue(param)
 #include "../src/plugin-main.c"
@@ -65,7 +75,9 @@ static void reset(void)
 	clock_ms = 1000;
 	actions[0] = 0;
 	fake_buffer = true;
+	immediate = false;
 	manual = false;
+	recorded_path = "main.mkv";
 }
 
 static void tick(uint64_t ms, bool combat)
@@ -104,6 +116,43 @@ int main(void)
 	CHECK(!strcmp(clips->directory, "out") && !clips->cleanup);
 
 	reset();
+	immediate = true;
+	tick(1000, true);
+	event(OBS_FRONTEND_EVENT_REPLAY_BUFFER_SAVED);
+	event(OBS_FRONTEND_EVENT_RECORDING_STOPPED);
+	CHECK(!strcmp(actions, "RSM") && queued);
+
+	reset();
+	tick(1000, true);
+	event(OBS_FRONTEND_EVENT_RECORDING_STARTED);
+	event(OBS_FRONTEND_EVENT_REPLAY_BUFFER_SAVED);
+	tick(121000, false);
+	tick(121500, true); // A single new combat event during output shutdown.
+	CHECK(!strcmp(actions, "RST"));
+	event(OBS_FRONTEND_EVENT_RECORDING_STOPPED);
+	tick(122000, false);
+	CHECK(!strcmp(actions, "RSTMRS"));
+
+	reset();
+	recorder.cleanup = true;
+	tick(1000, true);
+	event(OBS_FRONTEND_EVENT_RECORDING_STARTED);
+	event(OBS_FRONTEND_EVENT_REPLAY_BUFFER_SAVED);
+	recorded_path = "last-segment.mkv";
+	event(OBS_FRONTEND_EVENT_RECORDING_STOPPED);
+	CHECK(!queued && !recorder.clips);
+
+	reset();
+	tick(1000, true); // The automatic attempt fails before STARTED.
+	event(OBS_FRONTEND_EVENT_REPLAY_BUFFER_SAVED);
+	manual = true;
+	event(OBS_FRONTEND_EVENT_RECORDING_STARTING);
+	event(OBS_FRONTEND_EVENT_RECORDING_STARTED);
+	tick(130000, false);
+	event(OBS_FRONTEND_EVENT_RECORDING_STOPPED);
+	CHECK(!strcmp(actions, "RS") && !queued);
+
+	reset();
 	manual = true;
 	event(OBS_FRONTEND_EVENT_RECORDING_STARTING);
 	event(OBS_FRONTEND_EVENT_RECORDING_STARTED);
@@ -126,10 +175,14 @@ int main(void)
 	event(OBS_FRONTEND_EVENT_RECORDING_STARTED);
 	event(OBS_FRONTEND_EVENT_RECORDING_STOPPED);
 	CHECK(!queued);
+	tick(2000, true); // A late replay belongs to the previous recording.
+	CHECK(!strcmp(actions, "RS"));
 	event(OBS_FRONTEND_EVENT_REPLAY_BUFFER_SAVED);
 	CHECK(!strcmp(actions, "RSM"));
 	event(OBS_FRONTEND_EVENT_REPLAY_BUFFER_SAVED);
 	CHECK(!strcmp(actions, "RSM"));
+	tick(3000, false);
+	CHECK(!strcmp(actions, "RSMRS"));
 
 	reset();
 	tick(1000, true);

@@ -9,7 +9,8 @@ In OBS Studio 33, configure a scene, set recording format to **MKV** (H.264 + AA
 - Watches English EVE Gamelogs for `combat` or `has applied bonuses to`. A match starts recording, saves the replay buffer, and resets the stop timer (default 120s). Manual recordings are left untouched.
 - **Always on** starts the replay buffer on OBS launch; client mode polls for EVE every 30s and stops the plugin-started buffer after 5 minutes without a client.
 - Both platforms share [plugin-main.c](src/plugin-main.c) and [concat.c](src/concat.c). Packets from the replay and recording are stream-copied in order without transcoding or overlap trimming, offsetting each stream by its max PTS/DTS + 1 tick (with fallback DTS handling for initial H.264 MKV packets lacking DTS).
-- **Merge replay and recording** writes `Fight <recording filename>` without overwriting existing files. Original clips are kept by default; optional deletion requires matching packet counts and unchanged sources. Check `[obs-fightrecorder]` in **Help → Log Files** on errors.
+- **Merge replay and recording** writes `Fight <recording filename>` without overwriting existing files. The plugin keeps the originals by default. If you enable deletion, it reopens the result and compares the decoder headers, packet counts and SHA-256 hashes of the ordered packet payloads for every track. It checks that the input files have not changed before removal.
+- Disable automatic file splitting in OBS for a single merged fight. If OBS changes recording paths during a fight or the tracks have incompatible decoder settings, the plugin skips the merge and keeps all clips. Check `[obs-fightrecorder]` in **Help → Log Files** on errors.
 
 ## Linux with OBS Flatpak
 

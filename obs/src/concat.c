@@ -9,6 +9,7 @@
 
 #include <libavformat/avformat.h>
 #include <libavutil/avstring.h>
+#include <libavutil/sha.h>
 #include <libavutil/time.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -153,16 +154,47 @@ static int open_media(AVFormatContext **input, const char *path)
 
 static bool compatible(const AVCodecParameters *a, const AVCodecParameters *b)
 {
+	// The merged stream has only the replay's CodecPrivate header. Even
+	// H.264 streams of the same profile and size can use different PPSs.
 	return a->codec_type == b->codec_type && a->codec_id == b->codec_id &&
 	       a->width == b->width && a->height == b->height &&
 	       a->sample_rate == b->sample_rate &&
-	       a->ch_layout.nb_channels == b->ch_layout.nb_channels;
+	       (a->codec_type != AVMEDIA_TYPE_AUDIO ||
+		av_channel_layout_compare(&a->ch_layout, &b->ch_layout) == 0) &&
+	       a->extradata_size == b->extradata_size &&
+	       (!a->extradata_size ||
+		!memcmp(a->extradata, b->extradata, a->extradata_size));
+}
+
+// Hash each track independently. Muxers may reorder tracks, but the byte
+// boundaries, payload and order within a track must survive a stream copy.
+struct track_check {
+	struct AVSHA *sha;
+	uint8_t expected[32];
+	uint64_t packets;
+};
+
+static void hash_bytes(struct AVSHA *sha, const uint8_t *data, int size)
+{
+	av_sha_update(sha, (const uint8_t *)&size, sizeof(size));
+	if (size)
+		av_sha_update(sha, data, (size_t)size);
+}
+
+static bool init_check(struct track_check *check, const AVCodecParameters *par)
+{
+	if (!check->sha)
+		check->sha = av_sha_alloc();
+	if (!check->sha || av_sha_init(check->sha, 256) < 0)
+		return false;
+	hash_bytes(check->sha, par->extradata, par->extradata_size);
+	return true;
 }
 
 // Preserve the original two-pass packet order and independent max + 1
 // PTS/DTS offsets. The recording includes every packet, even with a shared encoder.
 static int concatenate(const char *const input[2], const char *temp,
-		       const char *output, uint64_t counts[MAX_STREAMS],
+		       const char *output, struct track_check *checks,
 		       unsigned *streams)
 {
 	AVFormatContext *out_ctx = NULL, *in_ctx = NULL;
@@ -198,6 +230,12 @@ static int concatenate(const char *const input[2], const char *temp,
 				if (rc < 0)
 					goto done;
 				out_stream->time_base = in_stream->time_base;
+				if (checks &&
+				    !init_check(&checks[j],
+						in_stream->codecpar)) {
+					rc = AVERROR(ENOMEM);
+					goto done;
+				}
 			} else if (!compatible(in_stream->codecpar,
 					       out_ctx->streams[j]->codecpar)) {
 				rc = AVERROR_INVALIDDATA;
@@ -249,6 +287,8 @@ static int concatenate(const char *const input[2], const char *temp,
 				pkt.dts = dts_offset[j];
 			}
 			pkt.pos = -1;
+			if (checks)
+				hash_bytes(checks[j].sha, pkt.data, pkt.size);
 			rc = av_interleaved_write_frame(out_ctx, &pkt);
 			av_packet_unref(&pkt);
 			if (rc < 0)
@@ -266,7 +306,8 @@ static int concatenate(const char *const input[2], const char *temp,
 				rc = AVERROR_INVALIDDATA;
 				goto done;
 			}
-			counts[j] += packets[j];
+			if (checks)
+				checks[j].packets += packets[j];
 			pts_offset[j] = max_pts[j] + 1;
 			dts_offset[j] = max_dts[j] + 1;
 		}
@@ -285,7 +326,8 @@ done:
 }
 
 // Check the final muxed file before allowing the opt-in deletion of originals.
-static bool verified(const char *temp, const uint64_t *counts, unsigned streams)
+static bool verified(const char *temp, struct track_check *checks,
+		     unsigned streams)
 {
 	AVFormatContext *ctx = NULL;
 	uint64_t actual[MAX_STREAMS] = {0};
@@ -295,6 +337,13 @@ static bool verified(const char *temp, const uint64_t *counts, unsigned streams)
 		avformat_close_input(&ctx);
 		return false;
 	}
+	for (unsigned i = 0; i < streams; i++) {
+		av_sha_final(checks[i].sha, checks[i].expected);
+		if (!init_check(&checks[i], ctx->streams[i]->codecpar)) {
+			avformat_close_input(&ctx);
+			return false;
+		}
+	}
 	while ((rc = av_read_frame(ctx, &packet)) >= 0) {
 		if ((unsigned)packet.stream_index >= streams ||
 		    (packet.flags & AV_PKT_FLAG_CORRUPT)) {
@@ -303,13 +352,23 @@ static bool verified(const char *temp, const uint64_t *counts, unsigned streams)
 			break;
 		}
 		actual[packet.stream_index]++;
+		hash_bytes(checks[packet.stream_index].sha, packet.data,
+			   packet.size);
 		av_packet_unref(&packet);
 	}
 	if (ctx->pb && ctx->pb->error < 0)
 		rc = ctx->pb->error;
 	avformat_close_input(&ctx);
-	return rc == AVERROR_EOF &&
-	       !memcmp(actual, counts, streams * sizeof(*actual));
+	if (rc != AVERROR_EOF)
+		return false;
+	for (unsigned i = 0; i < streams; i++) {
+		uint8_t digest[32];
+		av_sha_final(checks[i].sha, digest);
+		if (actual[i] != checks[i].packets ||
+		    memcmp(digest, checks[i].expected, sizeof(digest)))
+			return false;
+	}
+	return true;
 }
 
 int concat_recording_tuple(const char *replay, const char *recording,
@@ -349,11 +408,14 @@ int concat_recording_tuple(const char *replay, const char *recording,
 		return AVERROR(EIO);
 	}
 
-	uint64_t counts[MAX_STREAMS] = {0};
+	struct track_check checks[MAX_STREAMS] = {0};
 	unsigned streams = 0;
-	int rc = concatenate(inputs, temp, path, counts, &streams);
-	if (rc == 0 && cleanup && !verified(temp, counts, streams))
+	int rc = concatenate(inputs, temp, path, cleanup ? checks : NULL,
+			     &streams);
+	if (rc == 0 && cleanup && !verified(temp, checks, streams))
 		rc = AVERROR_INVALIDDATA;
+	for (unsigned i = 0; i < MAX_STREAMS; i++)
+		av_free(checks[i].sha);
 	if (rc == 0 &&
 	    (!unchanged(replay, &before[0]) ||
 	     !unchanged(recording, &before[1]) || !publish(temp, path)))

@@ -1,4 +1,6 @@
 import asyncio
+import contextlib
+import io
 import json
 import os
 import sys
@@ -184,3 +186,16 @@ async def test_local_api_named_pipe(cfg, monkeypatch):
         await client.close()
         for server in servers:
             server.close()
+
+
+def test_failed_browser_launch_does_not_restart_service(cfg, monkeypatch):
+    opener = Mock()
+    opener.open.return_value = io.BytesIO(b'{"plugin": {}, "revision": 0}')
+    monkeypatch.setattr(windows, "dashboard_lock", lambda: contextlib.nullcontext(False))
+    monkeypatch.setattr(windows.urllib.request, "build_opener", lambda *_: opener)
+    launch = Mock(side_effect=OSError("no default browser"))
+    monkeypatch.setattr(os, "startfile", launch, raising=False)
+    with pytest.raises(RuntimeError, match="127.0.0.1"):
+        windows.start(cfg, open_browser=True)
+    opener.open.assert_called_once()
+    launch.assert_called_once_with(f"http://127.0.0.1:{cfg.port}")

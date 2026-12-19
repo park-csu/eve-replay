@@ -65,6 +65,12 @@ def runtime(stage):
         "-r",
         requirements,
     )
+    # uv's optional command wrappers name the build machine's interpreter.
+    # The distribution imports these packages directly from embedded Python.
+    for directory in ("bin", "Scripts"):
+        wrappers = stage / "runtime/Lib/site-packages" / directory
+        if wrappers.is_dir():
+            shutil.rmtree(wrappers)
     (stage / "tools").mkdir()
     with download(OUTPUT / "downloads", FFMPEG) as archive:
         for name in ("bin/ffmpeg.exe", "bin/ffprobe.exe", "LICENSE", "README.txt"):

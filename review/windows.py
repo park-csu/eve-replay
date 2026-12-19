@@ -216,13 +216,18 @@ def start(cfg, open_browser=False):
         try:
             with opener.open(url + "/api/status", timeout=1) as r:
                 status = json.load(r)
-                if "plugin" in status and "revision" in status:
-                    print(url)
-                    if open_browser:
-                        os.startfile(url)
-                    return
         except (OSError, ValueError):
-            pass
+            status = None
+        if isinstance(status, dict) and "plugin" in status and "revision" in status:
+            print(url)
+            if open_browser:
+                try:
+                    os.startfile(url)
+                except OSError as err:
+                    raise RuntimeError(
+                        f"대시보드가 실행 중입니다. 브라우저 주소창에 {url} 주소를 입력하세요."
+                    ) from err
+            return
         time.sleep(0.25)
     raise RuntimeError(f"대시보드 시작 실패. {control_dir() / 'dashboard.log'}")
 

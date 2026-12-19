@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+for bin in uv npm node ffmpeg ffprobe systemctl; do
+    command -v "$bin" > /dev/null || { echo "$bin 설치가 필요합니다." >&2; exit 1; }
+done
+uv sync --frozen
+npm --prefix web ci --no-audit --no-fund
+npm --prefix web run build
+.venv/bin/python -m review.installer "$@"
+.venv/bin/python - <<'PY'
+import json, time, urllib.request
+from review.config import Config
+url=f"http://127.0.0.1:{Config.load().port}/api/status"
+for _ in range(20):
+    try:
+        with urllib.request.urlopen(url,timeout=1) as response:
+            s=json.load(response)
+            if "plugin" in s and "revision" in s:
+                print(s.get("tail") or "로컬 서비스 실행 중")
+                break
+    except (OSError,ValueError):
+        pass
+    time.sleep(.5)
+else:
+    raise SystemExit("서비스 시작 실패. journalctl --user -u eve-replay 로 확인하세요.")
+PY

@@ -174,14 +174,21 @@ export function App() {
     window.addEventListener('hashchange', hash)
     const sse = new EventSource('/api/stream')
     let current: number | undefined
+    let reconnecting = false
     sse.onmessage = (e) => {
       const data: Status = JSON.parse(e.data)
       setStatus(data)
       setConnected(true)
-      if (current !== undefined && current !== data.revision) refresh()
+      // Revisions restart at zero with the service. The new library can
+      // differ even when the first revision after a reconnect is identical.
+      if (reconnecting || (current !== undefined && current !== data.revision)) refresh()
+      reconnecting = false
       current = data.revision
     }
-    sse.onerror = () => setConnected(false)
+    sse.onerror = () => {
+      reconnecting = true
+      setConnected(false)
+    }
     return () => {
       sse.close()
       window.removeEventListener('hashchange', hash)
@@ -193,7 +200,9 @@ export function App() {
       .then((items) => {
         if (active) setFights(items)
       })
-      .catch((e) => setError(e.message))
+      .catch((e) => {
+        if (active) setError(e.message)
+      })
     return () => {
       active = false
     }
@@ -206,7 +215,9 @@ export function App() {
       .then((value) => {
         if (active) setDetail({ id: f.id, value })
       })
-      .catch((e) => setError(e.message))
+      .catch((e) => {
+        if (active) setError(e.message)
+      })
     return () => {
       active = false
     }

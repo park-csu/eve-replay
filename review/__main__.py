@@ -6,11 +6,11 @@ import signal
 
 from aiohttp import web
 
-from .config import Config
+from .config import WINDOWS, Config
 from .server import Dashboard
 
 
-async def serve(service, tailscale):
+async def serve(service, tailscale, wait_for_stop=None):
     runner = web.AppRunner(service.app(), access_log=None, shutdown_timeout=3)
     await runner.setup()
     tail = None
@@ -19,10 +19,15 @@ async def serve(service, tailscale):
         logging.info("http://127.0.0.1:%d", service.cfg.port)
         if tailscale:
             tail = asyncio.create_task(service.access.monitor(runner))
-        stop = asyncio.Event()
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            asyncio.get_running_loop().add_signal_handler(sig, stop.set)
-        await stop.wait()
+        if wait_for_stop:
+            await wait_for_stop()
+        else:
+            stop = asyncio.Event()
+            if not WINDOWS:
+                for sig in (signal.SIGINT, signal.SIGTERM):
+                    asyncio.get_running_loop().add_signal_handler(sig, stop.set)
+            # Windows ProactorEventLoop relies on asyncio.run's Ctrl+C cancellation.
+            await stop.wait()
     finally:
         if tail:
             tail.cancel()
@@ -47,7 +52,10 @@ def main():
         if service.index.errors:
             raise SystemExit(", ".join(service.index.errors.values()))
     else:
-        asyncio.run(serve(service, args.tailscale))
+        try:
+            asyncio.run(serve(service, args.tailscale))
+        except KeyboardInterrupt:
+            pass
 
 
 if __name__ == "__main__":

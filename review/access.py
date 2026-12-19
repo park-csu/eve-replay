@@ -1,4 +1,4 @@
-"""Trust socket peers and the local tailscaled Unix socket, never proxy headers."""
+"""Trust socket peers and the local tailscaled socket or named pipe, never proxy headers."""
 
 import asyncio
 import ipaddress
@@ -8,7 +8,10 @@ import socket
 import aiohttp
 from aiohttp import web
 
+from .config import WINDOWS
+
 logger = logging.getLogger(__name__)
+PIPE = r"\\.\pipe\ProtectedPrefix\Administrators\Tailscale\tailscaled"
 SOCKET = "/run/tailscale/tailscaled.sock"
 TAIL_NETS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
 
@@ -37,14 +40,18 @@ def is_owner(reply, ip, owner):
 
 
 def bound_socket(ip, port, device):
-    # Bind to the actual network device too: a LAN route to the host's Tailscale
-    # address must not make the app reachable via Wi-Fi or Ethernet.
+    # Bind only to the verified address. Linux also restricts the inbound device.
+    if not is_tail(ipaddress.ip_address(ip)):
+        raise ValueError("Expected a Tailscale address")
     sock = socket.socket(socket.AF_INET6 if ":" in ip else socket.AF_INET, socket.SOCK_STREAM)
     try:
         if ":" in ip:
             sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, device.encode() + b"\0")
+        if WINDOWS:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, device.encode() + b"\0")
         sock.bind((ip, port))
         return sock
     except BaseException:
@@ -74,11 +81,16 @@ class Access:
 
     async def api(self, name, **params):
         if self.client is None:
+            connector = (
+                aiohttp.NamedPipeConnector(path=PIPE)
+                if WINDOWS
+                else aiohttp.UnixConnector(path=SOCKET)
+            )
             self.client = aiohttp.ClientSession(
-                connector=aiohttp.UnixConnector(path=SOCKET), timeout=aiohttp.ClientTimeout(total=2)
+                connector=connector, timeout=aiohttp.ClientTimeout(total=2)
             )
         async with self.client.get(
-            f"http://local-tailscaled.sock/localapi/v0/{name}", params=params
+            f"http://local-tailscaled.sock/localapi/v0/{name}", params=params, allow_redirects=False
         ) as r:
             r.raise_for_status()
             return await r.json(content_type=None)
@@ -142,10 +154,14 @@ class Access:
             raise ValueError("Tailscale 기기 소유자를 검증할 수 없습니다.")
         await asyncio.to_thread(pin_owner, self.cfg.state / "tailscale-owner", owner)
         for ip in ips:
-            for interface in ("tailscale0", "lo"):
+            for interface in (None,) if WINDOWS else ("tailscale0", "lo"):
                 sock = bound_socket(ip, self.cfg.port, interface)
                 site = web.SockSite(runner, sock)
-                await site.start()
+                try:
+                    await site.start()
+                except BaseException:
+                    sock.close()
+                    raise
                 self.sites.append(site)
         domain = local["DNSName"].rstrip(".").lower()
         self.hosts.update([*ips, domain, domain.split(".")[0]])

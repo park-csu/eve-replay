@@ -105,7 +105,11 @@ def test_background_discovery_only_published_files(store, monkeypatch):
     main = folder / "2026-12-14 03-30-30.mkv"
     main.write_bytes(b"recording")
     (folder / "Replay 123.mkv").write_bytes(b"replay")
-    (folder / "Fight link.mkv").symlink_to(main)
+    try:
+        (folder / "Fight link.mkv").symlink_to(main)
+    except OSError as error:
+        if getattr(error, "winerror", None) != 1314:
+            raise
     idx = Indexer(store)
     assert not idx.scan()[0]
     final = folder / ("Fight " + main.name)

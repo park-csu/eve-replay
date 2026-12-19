@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 uv sync --locked
-.venv/bin/ruff check review tests
+.venv/bin/ruff check review tests scripts/*.py obs/tests/*.py
 .venv/bin/pytest -q
 
 out=$(mktemp -d)
@@ -14,3 +14,4 @@ npm --prefix web test
 npm --prefix web run build -- --outDir "$out/web"
 
 ./obs/build-aux/install-flatpak --build-only
+python3 obs/tests/concat.py obs/build_flatpak/fightrecorder-concat-test --flatpak

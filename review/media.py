@@ -10,13 +10,29 @@ from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
+from .config import ROOT, WINDOWS
+
 
 def command(binary, *args, timeout=90):
-    prefix = ["nice", "-n", "15"]
-    if shutil.which("ionice"):
-        prefix += ["ionice", "-c", "3"]
-    cmd = [*prefix, binary, "-v", "error", "-protocol_whitelist", "file", *args]
-    result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
+    prefix = []
+    flags = 0
+    if WINDOWS:
+        flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS
+        local = Path(os.environ.get("EVE_FFMPEG_BIN", ROOT / "tools")) / f"{binary}.exe"
+        executable = local if local.is_file() else shutil.which(binary)
+        if not executable:
+            raise FileNotFoundError(
+                f"{binary}.exe 파일을 PATH 또는 tools 폴더에서 찾을 수 없습니다."
+            )
+    else:
+        executable = binary
+        prefix = ["nice", "-n", "15"]
+        if shutil.which("ionice"):
+            prefix += ["ionice", "-c", "3"]
+    cmd = [*prefix, executable, "-v", "error", "-protocol_whitelist", "file", *args]
+    result = subprocess.run(
+        cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, creationflags=flags
+    )
     if result.returncode:
         raise RuntimeError(
             f"{binary} {result.returncode}: {result.stderr.decode(errors='replace')[-350:]}"
@@ -67,7 +83,7 @@ def packets(path, interval):
 
 
 def boundary(merged, original, difference):
-    """Verify the seam using the recording's first GOP, as in the OBS plugin.
+    """Verify the seam using the recording's first GOP without changing the file.
     Search near duration difference so a long fight doesn't need a full decode.
     """
     if difference < -500:

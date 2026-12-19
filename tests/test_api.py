@@ -1,5 +1,6 @@
 import ipaddress
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -87,7 +88,11 @@ async def test_write_controls_and_ranges(service):
     folder = dashboard.cfg.cache / "test"
     folder.mkdir()
     (folder / "video.mp4").write_bytes(b"video-abcdef")
-    (folder / "mic.m4a").symlink_to(dashboard.cfg.database)
+    try:
+        (folder / "mic.m4a").symlink_to(dashboard.cfg.database)
+    except OSError as error:
+        if getattr(error, "winerror", None) != 1314:  # Windows Developer Mode disabled
+            raise
     media = FID + "/media/"
     r = await client.get(media + "video.mp4", headers={"Range": "bytes=2-4"})
     assert r.status == 206 and await r.read() == b"deo"
@@ -124,7 +129,8 @@ def test_plugin_setup_rollback_preserves_settings(store, tmp_path: Path):
     configure_plugin(store.cfg, root)
     assert json.loads(prefs.read_bytes())["pluginStates"]["eve-replay"] is True
     plugin = root / "plugins/eve-replay/renderer.js"
-    assert "__EVE_LOCAL_KEY__" not in plugin.read_text()
-    assert plugin.stat().st_mode & 0o777 == 0o600
+    assert "__EVE_LOCAL_KEY__" not in plugin.read_text(encoding="utf-8")
+    if sys.platform != "win32":
+        assert plugin.stat().st_mode & 0o777 == 0o600
     configure_plugin(store.cfg, root, True)
     assert json.loads(prefs.read_bytes()) == old and not plugin.exists()

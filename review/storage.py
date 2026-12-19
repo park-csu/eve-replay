@@ -273,6 +273,14 @@ def read_log(path: Path):
         yield from read_events(f)
 
 
+def log_stamp(stat):
+    # Windows file identifiers can exceed the signed 64-bit SQLite INTEGER range.
+    inode = stat.st_ino
+    if inode > 2**63 - 1:
+        inode = inode % (2**63)
+    return stat.st_size, stat.st_mtime_ns, inode
+
+
 def index_logs(db, folder):
     if not folder.is_dir():
         return 0
@@ -284,13 +292,13 @@ def index_logs(db, folder):
             continue
         try:
             stat = file.stat()
-            stamp = (stat.st_size, stat.st_mtime_ns, stat.st_ino)
+            stamp = log_stamp(stat)
             previous = files.get(str(file))
             if previous and tuple(previous)[2:] == stamp:
                 continue
             rows = list(read_log(file))
             latest = file.stat()
-            if (latest.st_size, latest.st_mtime_ns, latest.st_ino) != stamp:
+            if log_stamp(latest) != stamp:
                 continue
         except FileNotFoundError:
             continue

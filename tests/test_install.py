@@ -8,6 +8,7 @@ from review import installer
 from review.config import ROOT, Config, legcord_root
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="systemd and Flatpak")
 @pytest.mark.parametrize(
     ("options", "home_var"),
     [

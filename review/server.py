@@ -9,7 +9,7 @@ from collections import deque
 from aiohttp import web
 
 from .access import Access
-from .config import ROOT
+from .config import ROOT, WINDOWS
 from .index import Indexer
 from .storage import Storage, fetch
 from .voice import TIMEOUT_MS, Voice, now_ms
@@ -21,10 +21,11 @@ DIST = ROOT / "web/dist"
 def bridge_key(cfg):
     path = cfg.state / "bridge.key"
     if not path.exists():
-        with path.open("x") as f:
-            path.chmod(0o600)
+        with path.open("x", encoding="ascii") as f:
+            if not WINDOWS:
+                path.chmod(0o600)
             f.write(secrets.token_urlsafe(32))
-    return path.read_text().strip()
+    return path.read_text(encoding="ascii").strip()
 
 
 async def body(request, allowed):

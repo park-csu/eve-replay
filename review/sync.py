@@ -1,9 +1,13 @@
 """OBS local timestamps, UTC wall-clock discontinuities and the media time axis."""
 
+import os
 import re
+import subprocess
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+
+from .config import WINDOWS
 
 DATE = re.compile(r"^(\d{4}-\d\d-\d\d)[_ ](\d\d)-(\d\d)-(\d\d)")
 OBS_LINE = re.compile(r"^(\d\d:\d\d:\d\d\.\d{3}): (.*)")
@@ -37,7 +41,7 @@ def parse_obs(path: Path) -> tuple[dict[str, Recording], bool]:
     current = None
     previous = None
     recording = False
-    with path.open(errors="replace") as f:
+    with path.open(encoding="utf-8-sig", errors="replace") as f:
         for line in f:
             match = OBS_LINE.match(line)
             if not match:
@@ -50,13 +54,16 @@ def parse_obs(path: Path) -> tuple[dict[str, Recording], bool]:
             if "==== Recording Start" in text:
                 recording = True
             elif m := WRITE.search(text):
-                current = Path(m[1]).name
+                current = PureWindowsPath(m[1]).name
                 captures[current] = Recording(round(datetime.combine(day, tod).timestamp() * 1000))
                 recording = True
-            elif "[obs-fightrecorder] Stopping fight recording." in text and current:
+            elif current and (
+                "[obs-fightrecorder] Stopping fight recording." in text
+                or "obs-fightrecorder stopped recording" in text
+            ):
                 captures[current].stop = round(datetime.combine(day, tod).timestamp() * 1000)
             elif m := CLOSE.search(text):
-                if entry := captures.get(Path(m[1]).name):
+                if entry := captures.get(PureWindowsPath(m[1]).name):
                     entry.closed = round(datetime.combine(day, tod).timestamp() * 1000)
                 current = None
                 recording = False
@@ -91,8 +98,24 @@ class ObsLogs:
             del self.cache[expired]
         # A process that crashed can leave an open-ended final log.
         if active:
-            active = any(is_obs(p) for p in Path("/proc").glob("[0-9]*/comm"))
+            active = obs_running()
         return results, active
+
+
+def obs_running():
+    if not WINDOWS:
+        return any(is_obs(p) for p in Path("/proc").glob("[0-9]*/comm"))
+    try:
+        tasklist = Path(os.environ["SystemRoot"]) / "System32/tasklist.exe"
+        output = subprocess.check_output(
+            [tasklist, "/FI", "IMAGENAME eq obs64.exe", "/FO", "CSV", "/NH"],
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            timeout=4,
+        )
+        return b'"obs64.exe"' in output.lower()
+    except (OSError, KeyError, subprocess.SubprocessError):
+        # A busy recorder takes priority if we cannot inspect the process list.
+        return True
 
 
 def is_obs(path):

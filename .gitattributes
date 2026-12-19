@@ -1,0 +1,5 @@
+*.cmd text eol=crlf
+scripts/check text eol=lf
+scripts/install text eol=lf
+scripts/rollback text eol=lf
+obs/build-aux/install-flatpak text eol=lf

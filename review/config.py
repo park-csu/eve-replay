@@ -1,8 +1,9 @@
-"""Read-only discovery of the Linux Fight Recorder and its active OBS profile."""
+"""Read-only discovery of Fight Recorder and its active OBS profile."""
 
 import configparser
 import json
 import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -11,16 +12,46 @@ DEFAULT_PORT = 8794
 LEG_ID = "eve-replay"
 
 
+WINDOWS = sys.platform == "win32"
+
+
+def appdata(home: Path, local=False) -> Path:
+    key = "LOCALAPPDATA" if local else "APPDATA"
+    return Path(os.environ.get(key) or home / "AppData" / ("Local" if local else "Roaming"))
+
+
+def windows_folder(home: Path, name: str, csidl: int) -> Path:
+    # Windows may redirect Documents to OneDrive or another drive.
+    if sys.platform == "win32" and home == Path.home():
+        import ctypes
+
+        path = ctypes.create_unicode_buffer(260)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, csidl, None, 0, path) == 0 and path.value:
+            return Path(path.value)
+    return home / name
+
+
 def obs_root(home: Path) -> Path:
-    default = home / ".var/app/com.obsproject.Studio/config/obs-studio"
+    default = (
+        appdata(home) / "obs-studio"
+        if WINDOWS
+        else home / ".var/app/com.obsproject.Studio/config/obs-studio"
+    )
     return Path(os.environ.get("EVE_OBS_HOME") or default).expanduser().resolve()
 
 
 def legcord_root(home: Path) -> Path:
-    return home / ".var/app/app.legcord.Legcord/config/legcord"
+    default = (
+        appdata(home) / "legcord"
+        if WINDOWS
+        else home / ".var/app/app.legcord.Legcord/config/legcord"
+    )
+    return Path(os.environ.get("EVE_LEGCORD_HOME") or default).expanduser().resolve()
 
 
 def game_logs(home: Path) -> Path:
+    if WINDOWS:
+        return windows_folder(home, "Documents", 5) / "EVE/logs/Gamelogs"
     proton = "steamapps/compatdata/8500/pfx/drive_c/users/steamuser/Documents"
     docs = [
         home / base / proton
@@ -63,17 +94,26 @@ class Config:
         home = home or Path.home()
         obs = obs_root(home)
         plugin = obs / "plugin_config/obs-fightrecorder/obs-fightrecorder.json"
-        settings = json.loads(plugin.read_text()) if plugin.is_file() else {}
-        profile = read_ini(obs / "user.ini").get("Basic", "ProfileDir", fallback="Untitled")
+        settings = json.loads(plugin.read_text(encoding="utf-8-sig")) if plugin.is_file() else {}
+        profile = read_ini(obs / "user.ini").get("Basic", "ProfileDir", fallback=None)
+        if not profile:
+            profile = read_ini(obs / "global.ini").get("Basic", "ProfileDir", fallback="Untitled")
         ini = read_ini(obs / "basic/profiles" / profile / "basic.ini")
         advanced = ini.get("Output", "Mode", fallback="Simple") == "Advanced"
         section = "AdvOut" if advanced else "SimpleOutput"
         folder = ini.get(section, "RecFilePath" if advanced else "FilePath", fallback="")
-        main = Path(os.environ.get("EVE_ORIGINALS", folder or home / "Videos/eve-recordings"))
+        state_dir = home / ".local/share/eve-replay"
+        default_recordings = home / "Videos/eve-recordings"
+        if WINDOWS:
+            state_dir = appdata(home, local=True) / "eve-replay"
+            default_recordings = windows_folder(home, "Videos", 14)
+            # libobs escapes backslashes in INI values.
+            folder = folder.replace("\\\\", "\\")
+        main = Path(os.environ.get("EVE_ORIGINALS", folder or default_recordings))
         output = settings.get("fightrecorder_concat_output_dir") or main
         logs = settings.get("fightrecorder_logs_dir") or game_logs(home)
         paths = [
-            Path(os.environ.get("EVE_REPLAY_HOME", home / ".local/share/eve-replay")),
+            Path(os.environ.get("EVE_REPLAY_HOME", state_dir)),
             Path(os.environ.get("EVE_RECORDINGS", output)),
             main,
             Path(os.environ.get("EVE_GAMELOGS", logs)),

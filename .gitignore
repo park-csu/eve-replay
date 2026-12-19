@@ -1,11 +1,28 @@
 .venv/
 __pycache__/
+*.py[cod]
 .pytest_cache/
 .ruff_cache/
 node_modules/
 dist/
 *.tsbuildinfo
+.DS_Store
 
-*.sqlite*
+# Local settings, credentials and review state
 .local/
 .env
+.env.*
+!.env.example
+*.sqlite*
+bridge.key
+tailscale-owner
+legcord-original-flag.json
+
+# OBS recordings, game logs and generated media
+*.mkv
+*.mp4
+*.m4a
+*.log
+/recordings/
+/media/
+/logs/

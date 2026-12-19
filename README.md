@@ -1,24 +1,39 @@
 # EVE Replay
 
-Fight Recorder의 `Fight *.mkv`와 영어 EVE Gamelog를 찾아 개인용 복기 화면을 연다. 로컬 주소는 [127.0.0.1:8794](http://127.0.0.1:8794/)다. [Insights Capture](https://insights.gg/)와 [Medal](https://medal.tv/changelog)의 세션 탐색 화면을 참고했다.
+EVE Online 전투를 OBS로 녹화하고, [복기 대시보드](http://127.0.0.1:8794/)에서 영상과 전투 로그, Discord 발화 구간을 같은 타임라인으로 확인한다. 이 저장소 하나를 복제하면 필요한 소스가 모두 들어 있다.
+
+| 경로 | 역할 |
+| --- | --- |
+| [obs/](obs/README.md) | Fight Recorder가 영어 EVE Gamelog에서 전투를 감지하고 리플레이와 본 녹화를 `Fight *.mkv`로 병합한다. |
+| [legcord/](legcord/) | Discord 클라이언트 Legcord에서 사용자가 허용한 채널의 발화 상태를 로컬 서비스로 보낸다. |
+| [review/](review/) | Python 서비스가 OBS 설정에서 녹화와 로그를 찾고, 발화 구간과 전투 이벤트를 영상에 맞춘다. |
+| [web/](web/) | React 대시보드에서 녹화를 탐색하고 타임라인을 재생한다. |
+
+OBS 플러그인은 [JesseSwale/obs-fightrecorder 0.5.0](https://github.com/JesseSwale/obs-fightrecorder/tree/0.5.0)에 Linux Flatpak 지원을 추가한 버전이다. 원본 이력과 [라이선스](obs/LICENSE)를 포함하며, 원본 태그는 `obs/0.5.0`처럼 구분한다.
 
 ## 설치와 시작
 
-Fedora 사용자 세션에서 Python 3.12 이상, uv, Node.js 24와 npm, FFmpeg와 FFprobe를 사용한다. OBS Flatpak에 Fight Recorder가 설치돼 있어야 한다. 발화 기록을 쓰려면 Legcord Flatpak을 한 번 실행해 설정을 생성한다.
+Fedora 사용자 세션에서 OBS Studio Flatpak, Python 3.12 이상, uv, Node.js 24와 npm, FFmpeg와 FFprobe를 사용한다. OBS 플러그인을 빌드하려면 CMake 3.24 이상, Ninja와 C++17 컴파일러도 필요하다.
+
+1. OBS에서 장면과 녹화 폴더를 지정하고 녹화 형식을 MKV로 설정한다. **설정 → 출력 → 리플레이 버퍼**를 활성화한다.
+2. 발화 기록을 쓰려면 Legcord Flatpak을 한 번 실행해 설정을 생성한다.
+3. 저장소 루트에서 다음 명령으로 세 구성요소를 함께 설치한다.
 
 ```sh
-cd ~/Workspace/eve-replay
-./scripts/install
+./scripts/install --with-obs
 systemctl --user status eve-replay.service
 ```
 
-설치 스크립트가 프런트엔드를 빌드하고 사용자 서비스와 Legcord 플러그인을 설치한다. 서비스는 사용자 로그인 시 시작한다. 플러그인을 새로 설치하거나 변경하면 통화가 끝난 뒤 Legcord를 완전히 종료하고 다시 실행한다. OBS 설정과 원본 녹화는 그대로 유지된다.
+설치 후 OBS를 다시 열고 **도구 → Fight Recorder**에서 게임 로그 폴더와 **Merge replay and recording**을 확인한다. 통화가 끝난 뒤 Legcord를 완전히 종료하고 다시 실행한다. 대시보드 서비스는 설치 직후와 사용자 로그인 시 시작한다. 설치 과정에서 기존 OBS 설정과 원본 녹화는 유지된다.
 
+- Fight Recorder가 이미 설치돼 있으면 `./scripts/install`로 대시보드와 Legcord 플러그인만 갱신할 수 있다. OBS 플러그인만 갱신하려면 `./obs/build-aux/install-flatpak`을 실행한다.
 - `./scripts/install --local-only`로 설치하면 루프백에서만 접속할 수 있다.
-- `./scripts/install --no-legcord`는 Legcord 설정을 건드리지 않는다. 두 옵션을 함께 쓸 수 있다.
+- `--no-legcord`는 Legcord 설정을 건드리지 않는다. 예를 들어 `./scripts/install --with-obs --no-legcord --local-only`는 OBS 플러그인과 로컬 전용 대시보드를 설치한다.
 - 포트 변경은 설치할 때 `EVE_PORT=8795 ./scripts/install`처럼 지정한다. 경로는 OBS 활성 프로필과 Fight Recorder 설정에서 읽는다. 필요한 경우 `EVE_OBS_HOME`, `EVE_RECORDINGS`(병합본), `EVE_ORIGINALS`(본 녹화), `EVE_GAMELOGS`, `EVE_REPLAY_HOME`을 절대 경로로 지정한다. 경로나 포트를 바꿨다면 재설치 시에도 동일하게 지정한다.
 
 ## 복기
+
+세션 탐색 화면은 [Insights Capture](https://insights.gg/)와 [Medal](https://medal.tv/changelog)을 참고했다.
 
 **라이브러리**에서 녹화를 고르면 0초부터 열린다. 16:9 영상창에 원본 전체를 표시한다. 재생 속도 옆 자르기 아이콘으로 창을 채울 수 있다. 1920×1200 원본을 채우면 위아래 일부가 잘린다. 6트랙과 2트랙 모두 1번은 게임과 Discord, 2번은 마이크로 재생한다.
 
@@ -66,16 +81,26 @@ Legcord 1.3.0의 렌더러 플러그인이 [Shelter Flux API](https://shelter.uw
 - 완성된 병합본을 약 4초마다 확인한다. OBS 녹화 중에는 새 미디어 처리를 미룬다. H.264와 AAC는 재인코딩 없이 복사한다. 비어 있는 목록이나 처리 오류는 **연결 및 설정 → 다시 검색**과 `journalctl --user -u eve-replay.service`에서 확인한다.
 - Tailscale 주소는 **연결 및 설정**에 표시된다. 루프백과 Tailscale 인터페이스에만 바인딩한다. 원격 접속은 로컬 tailscaled의 WhoIs로 실제 연결 상대가 첫 실행 시 저장한 본인 계정의 승인 기기인지 검사한다. [태그 기기](https://tailscale.com/docs/features/tags)와 공유 기기, 확인 불가 기기는 차단한다. Serve와 Funnel을 새로 구성하지 않는다. 로컬 루프백은 이 PC의 사용자와 프로세스를 신뢰한다.
 
-## 검증과 롤백
+## 검증
+
+저장소 루트에서 `./scripts/check`를 실행하면 잠금 파일에 맞게 의존성을 설치하고 Python 검사, 웹·Legcord 테스트, 프런트엔드 빌드, OBS Flatpak 빌드와 녹화·병합 테스트를 실행한다. 서비스와 플러그인을 설치하거나 재시작하지 않는다.
+
+개별 검사와 추가 테스트는 다음 명령으로 실행한다.
 
 ```sh
 .venv/bin/pytest -q
 .venv/bin/ruff check review tests
 npm --prefix web test
+./obs/build-aux/install-flatpak --build-only
+python3 obs/tests/flatpak-smoke.py
 npm --prefix web run test:browser -- chromium
 npm --prefix web run test:browser -- firefox
 ```
 
-브라우저 검사는 완성된 영상이 있는 실행 중인 서비스에서 읽기 전용으로 동작한다. Chromium 기본 경로는 `/usr/bin/chromium-browser`다. Firefox는 Playwright용 빌드를 쓴다. 필요한 경우 `CHROMIUM_PATH`, `FIREFOX_PATH`, `EVE_URL`을 지정한다.
+OBS 녹화 검사는 빌드 후 별도 Sway 세션과 임시 OBS 프로필에서 테스트 장면을 녹화한다. 브라우저 검사는 완성된 영상이 있는 실행 중인 서비스에서 읽기 전용으로 동작한다. Chromium 기본 경로는 `/usr/bin/chromium-browser`다. Firefox는 Playwright용 빌드를 쓴다. 필요한 경우 `CHROMIUM_PATH`, `FIREFOX_PATH`, `EVE_URL`을 지정한다.
 
-제거하려면 Legcord를 종료하고 프로젝트 폴더에서 `./scripts/rollback`을 실행한 뒤 Legcord를 다시 연다. 사용자 서비스와 이 플러그인을 제거하고 기존 활성화 설정을 복원한다. 원본, 데이터베이스와 캐시는 보존한다. 잠시 중지하려면 `systemctl --user stop eve-replay`를, 다시 시작하려면 `systemctl --user start eve-replay`를 사용한다.
+## 롤백
+
+Legcord를 종료하고 저장소 루트에서 `./scripts/rollback`을 실행한 뒤 Legcord를 다시 연다. 사용자 서비스와 Legcord 플러그인을 제거하고 기존 활성화 설정을 복원한다. 원본, 데이터베이스와 캐시는 보존한다. OBS 플러그인은 그대로 남는다. 필요하면 [Fight Recorder 제거 안내](obs/README.md#linux-with-obs-flatpak)를 따른다.
+
+서비스를 잠시 중지하려면 `systemctl --user stop eve-replay`를, 다시 시작하려면 `systemctl --user start eve-replay`를 사용한다.

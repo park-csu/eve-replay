@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Build and test the checkout without deploying plugins or restarting the service.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+uv sync --locked
+.venv/bin/ruff check review tests
+.venv/bin/pytest -q
+
+out=$(mktemp -d)
+trap 'rm -rf -- "$out"' EXIT
+npm --prefix web ci --no-audit --no-fund
+npm --prefix web test
+npm --prefix web run build -- --outDir "$out/web"
+
+./obs/build-aux/install-flatpak --build-only

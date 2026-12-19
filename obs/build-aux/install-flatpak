@@ -3,6 +3,11 @@
 # Build against the OBS headers and Qt libraries shipped in the installed app.
 set -euo pipefail
 
+if (( $# > 1 )) || [[ $# == 1 && $1 != --build-only ]]; then
+    echo "Usage: $0 [--build-only]" >&2
+    exit 2
+fi
+
 app=com.obsproject.Studio
 name=obs-fightrecorder
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -27,6 +32,10 @@ cmake --build "$build" --parallel
 # Exercise the exact FFmpeg, Qt, and C++ runtime OBS will use.
 flatpak run --unshare=network --filesystem="$build:ro" \
     --command="$build/fightrecorder-tests" "$app"
+
+if [[ ${1:-} == --build-only ]]; then
+    exit 0
+fi
 
 # Replace the module atomically, so updating a running OBS cannot truncate
 # the shared object it has already mapped. Preserve the user's plugin settings.

@@ -12,7 +12,8 @@ LEG_ID = "eve-replay"
 
 
 def obs_root(home: Path) -> Path:
-    return home / ".var/app/com.obsproject.Studio/config/obs-studio"
+    default = home / ".var/app/com.obsproject.Studio/config/obs-studio"
+    return Path(os.environ.get("EVE_OBS_HOME") or default).expanduser().resolve()
 
 
 def legcord_root(home: Path) -> Path:
@@ -60,7 +61,7 @@ class Config:
     @classmethod
     def load(cls, home: Path | None = None):
         home = home or Path.home()
-        obs = Path(os.environ.get("EVE_OBS_HOME", obs_root(home)))
+        obs = obs_root(home)
         plugin = obs / "plugin_config/obs-fightrecorder/obs-fightrecorder.json"
         settings = json.loads(plugin.read_text()) if plugin.is_file() else {}
         profile = read_ini(obs / "user.ini").get("Basic", "ProfileDir", fallback="Untitled")

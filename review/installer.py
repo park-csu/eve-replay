@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from .config import LEG_ID, ROOT, Config, legcord_root
+from .config import LEG_ID, ROOT, Config, legcord_root, obs_root
 from .server import bridge_key
 
 UNIT = "eve-replay.service"
@@ -117,11 +117,17 @@ def systemctl(*args):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--remove", action="store_true")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--remove", action="store_true")
+    action.add_argument(
+        "--with-obs", action="store_true", help="OBS Flatpak용 Fight Recorder도 설치"
+    )
     parser.add_argument("--local-only", action="store_true")
     parser.add_argument("--no-legcord", action="store_true")
     args = parser.parse_args()
     os.umask(0o077)
+    if args.with_obs and os.environ.get("OBS_CONFIG_HOME"):
+        os.environ.setdefault("EVE_OBS_HOME", os.environ["OBS_CONFIG_HOME"])
     cfg = Config.load()
     cfg.state.mkdir(mode=0o700, parents=True, exist_ok=True)
     unit = Path.home() / ".config/systemd/user" / UNIT
@@ -136,6 +142,12 @@ def main():
             configure_plugin(cfg, legcord_root(Path.home()), True)
         print("서비스를 제거했습니다. 원본, 메모, 캐시는 보존됩니다.")
         return
+    if args.with_obs:
+        subprocess.run(
+            [ROOT / "obs/build-aux/install-flatpak"],
+            env={**os.environ, "OBS_CONFIG_HOME": str(obs_root(Path.home()))},
+            check=True,
+        )
     if not args.no_legcord:
         configure_plugin(cfg, legcord_root(Path.home()))
     atomic(unit, unit_text(cfg, not args.local_only), 0o644)

@@ -1,29 +1,8 @@
-# Exclude everything
-/*
-
-# Except for default project files
-!/.github
-!/build-aux
-!/cmake
-!/data
-!/src
-!/tests
-!.clang-format
-!.cmake-format.json
-!.gitignore
-!buildspec.json
-!CMakeLists.txt
-!CMakePresets.json
-!LICENSE
-!README.md
-
-# Exclude lock files
-*.lock.json
-
-# Exclude macOS legacy resource forks
-.DS_Store
-
-# Exclude CMake build number cache
+/.deps/
+/build/
+/build_*/
+/cmake-build-*/
+/release/
+/CMakeUserPresets.json
 /cmake/.CMakeBuildNumber
-
-!/review
+*.lock.json

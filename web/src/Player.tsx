@@ -26,23 +26,27 @@ import {
   releaseMedia,
   speakerColor,
   stamp,
+  type Bookmark,
   type Fight,
   type Speech,
   type Loop,
 } from './model'
 import { Icon } from './controls'
+import { MemoEditor, MemoPreview } from './MemoEditor'
 
 function savedLevel(key: string, def: number) {
   const entry = localStorage.getItem(key)
   return entry !== null && Number.isFinite(+entry) ? clamp(+entry, 0, 1) : def
 }
 
-export function usePlayback(fight: Fight) {
+export function usePlayback(fight: Fight, bookmarks: Bookmark[]) {
   const video = useRef<HTMLVideoElement>(null)
   const mic = useRef<HTMLAudioElement>(null)
   const [time, setTime] = useState(0)
   const [rate, setRate] = useState(1)
   const [playing, setPlaying] = useState(false)
+  const [memoId, setMemoId] = useState<number | null>(null)
+  const [draft, setDraft] = useState<Bookmark | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [loop, setLoop] = useState<Loop>([null, null])
@@ -71,7 +75,9 @@ export function usePlayback(fight: Fight) {
     [fight.duration],
   )
   const jump = useCallback(
-    (ms: number) => {
+    (ms: number, memoId: number | null = null) => {
+      setDraft(null)
+      setMemoId(memoId)
       const [a, b] = loopRef.current
       if (a !== null && b !== null && (ms < a || ms >= b)) setLoop([null, null])
       seek(ms)
@@ -89,6 +95,21 @@ export function usePlayback(fight: Fight) {
         if (e.name !== 'AbortError') setError('마이크 트랙을 재생할 수 없습니다.')
       })
   }, [])
+  function selectMark(mark?: Bookmark) {
+    const v = video.current!
+    v.pause()
+    mic.current?.pause()
+    if (mark) jump(mark.ms, mark.id)
+    else setMemoId(null)
+    return mark ?? { id: 0, ms: Math.round(v.currentTime * 1000), note: '', drawing: [] }
+  }
+  function editMark(mark?: Bookmark) {
+    setDraft(selectMark(mark))
+  }
+  function finishEdit(mark: Bookmark | null) {
+    setDraft(null)
+    setMemoId(mark?.id ?? null)
+  }
   const toggle = useCallback(() => {
     const v = video.current
     if (!v) return
@@ -121,10 +142,10 @@ export function usePlayback(fight: Fight) {
         const left = loopRef.current[0]
         if (left === null || time <= left) return
         setLoop([left, time])
-        seek(left)
+        jump(left)
       }
     },
-    [time, seek],
+    [time, jump],
   )
   useEffect(() => {
     const v = video.current,
@@ -176,7 +197,9 @@ export function usePlayback(fight: Fight) {
       setLoading(true)
     }
     function play() {
+      if (v.paused) return
       active.current = true
+      setMemoId(null)
       setPlaying(true)
       setLoading(false)
       playMic()
@@ -237,6 +260,11 @@ export function usePlayback(fight: Fight) {
     rate,
     setRate,
     playing,
+    memo: memoId === null ? null : bookmarks.find((mark) => mark.id === memoId),
+    draft,
+    selectMark,
+    editMark,
+    finishEdit,
     loading,
     error,
     setError,
@@ -295,13 +323,17 @@ export function Player({
   p,
   active,
   repeat,
+  onMemoChange,
 }: {
   fight: Fight
   p: PlayerState
   active: Speech[]
   repeat: () => void
+  onMemoChange: (change: Bookmark | string | null) => void
 }) {
+  const { draft } = p
   const box = useRef<HTMLDivElement>(null)
+  const screen = useRef<HTMLDivElement>(null)
   const [fill, setFill] = useState(() => localStorage.getItem('video-fit') === 'fill')
   function changeFit() {
     localStorage.setItem('video-fit', fill ? 'contain' : 'fill')
@@ -319,7 +351,12 @@ export function Player({
   }
   return (
     <div className="player" ref={box}>
-      <div className={'screen' + (fill ? ' fill' : '')} onClick={p.toggle} onDoubleClick={fullscreen}>
+      <div
+        ref={screen}
+        className={'screen' + (fill ? ' fill' : '')}
+        onClick={draft ? undefined : p.toggle}
+        onDoubleClick={draft ? undefined : fullscreen}
+      >
         <video
           ref={p.video}
           src={media(fight, 'video.mp4')}
@@ -330,6 +367,9 @@ export function Player({
           onError={() => p.setError('영상 로드 실패 · H.264 지원 및 미디어 캐시를 확인하세요.')}
         />
         {fight.tracks > 1 && <audio ref={p.mic} preload="auto" src={media(fight, 'mic.m4a')} />}
+        {!draft && p.memo && (
+          <MemoPreview fight={fight} mark={p.memo} screen={screen.current!} edit={p.editMark} />
+        )}
         <div className="speaker-overlay">
           {inReplay && (
             <div className="replay-flag">
@@ -357,6 +397,17 @@ export function Player({
           <span className="loading" />
         ) : null}
       </div>
+      {draft && (
+        <MemoEditor
+          key={draft.id}
+          fight={fight}
+          mark={draft}
+          screen={screen.current!}
+          fill={fill}
+          finish={p.finishEdit}
+          onMemoChange={onMemoChange}
+        />
+      )}
       <div className="scrubber">
         {fight.replay !== null && (
           <span

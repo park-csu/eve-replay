@@ -7,8 +7,9 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   AudioLines,
-  Bookmark,
-  BookmarkPlus,
+  StickyNote,
+  StickyNotePlus,
+  PenTool,
   UserRound,
   Maximize2,
   Minus,
@@ -19,6 +20,7 @@ import {
 import {
   clamp,
   groupTracks,
+  memoLabel,
   number,
   speakerColor,
   stamp,
@@ -132,6 +134,7 @@ interface TimelineProps {
   time: number
   loop: Loop
   jump: Jump
+  selectMark: (m: Mark) => void
   editMark: (m?: Mark) => void
   playing: boolean
   recording: boolean
@@ -146,6 +149,7 @@ export function Timeline({
   time,
   loop,
   jump,
+  selectMark,
   editMark,
   playing,
   recording,
@@ -347,12 +351,12 @@ export function Timeline({
         <div className="spacer" />
         <button
           className="add-mark"
-          aria-label="북마크 추가"
+          aria-label="메모 추가"
           onClick={() => editMark()}
-          title="북마크 추가 (B)"
+          title="메모 추가 (B)"
         >
-          <BookmarkPlus size={14} />
-          북마크 추가
+          <StickyNotePlus size={14} />
+          메모 추가
         </button>
         <span className="divider" />
         <span className="zoom-value">{Number(zoom.toFixed(1))}×</span>
@@ -443,13 +447,16 @@ export function Timeline({
             <button
               key={m.id}
               className="marker book"
-              aria-label={'북마크 ' + stamp(m.ms)}
+              aria-label={'메모 ' + stamp(m.ms)}
               style={{ left: pos(m.ms, axis) }}
-              onClick={() => jump(m.ms)}
+              onClick={() => {
+                setHover(null)
+                selectMark(m)
+              }}
               onDoubleClick={() => editMark(m)}
-              title={stamp(m.ms, true) + ' · ' + (m.note || '북마크')}
+              title={stamp(m.ms, true) + ' · ' + memoLabel(m) + ' · 더블클릭으로 편집'}
             >
-              <Bookmark size={14} fill="currentColor" />
+              {m.drawing.length ? <PenTool size={15} /> : <StickyNote size={14} />}
             </button>
           ))}
         </Lane>

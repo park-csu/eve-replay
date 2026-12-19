@@ -98,7 +98,9 @@ class Dashboard:
     async def bookmark(self, request):
         fid = int(request.match_info["fid"])
         bid = int(request.match_info["bid"]) if "bid" in request.match_info else None
-        data = None if request.method == "DELETE" else await body(request, ["ms", "note"])
+        data = (
+            None if request.method == "DELETE" else await body(request, ["ms", "note", "drawing"])
+        )
         result = await asyncio.to_thread(self.store.bookmark, fid, bid, data)
         self.revision += 1
         return web.json_response(result)

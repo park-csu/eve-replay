@@ -92,8 +92,12 @@ def test_existing_catalog_keeps_annotations_and_accepts_speech(store):
             CREATE TABLE clock_gaps (lo INTEGER PRIMARY KEY, hi INTEGER);
             CREATE TABLE fight_gaps (fight INTEGER, lo INTEGER, hi INTEGER);
             INSERT INTO fight_gaps VALUES (1, 1500, 2000);
+            ALTER TABLE bookmarks DROP COLUMN drawing;
+            INSERT INTO bookmarks VALUES (1, 1, 3000, '기존 시점 메모');
         """)
     reopened = Storage(store.cfg)
+    [mark] = reopened.detail(1)["bookmarks"]
+    assert (mark["ms"], mark["note"], mark["drawing"]) == (3000, "기존 시점 메모", [])
     [fight] = reopened.library()
     assert (fight["note"], fight["offset"]) == ("기존 메모", 1500)
     assert not {"verified", "wait", "gaps"}.intersection(fight)

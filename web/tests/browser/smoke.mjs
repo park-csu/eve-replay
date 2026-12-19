@@ -1,7 +1,7 @@
 // Read-only: exercise the real application with existing recordings.
 import { chromium, firefox } from 'playwright'
 import assert from 'node:assert/strict'
-import { existsSync, globSync } from 'node:fs'
+import { existsSync, globSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dps, sampleAt, series, totals } from '../../src/analysis.ts'
 import {
@@ -84,6 +84,188 @@ async function openFromLibrary(fight) {
   await el('nav a[href="#library"]').click()
   await page.getByLabel('전투 검색').fill(fight.filename)
   await el('.entry-open').click()
+}
+async function checkMemo(fight) {
+  // Intercept autosaves so the smoke test can also run on a real library.
+  await page.evaluate(() => {
+    const fetch = window.fetch
+    window.memoWrites = []
+    let mark
+    window.fetch = async (url, options) => {
+      if (options?.method === 'PATCH' && /\/api\/fights\/\d+$/.test(url)) {
+        window.reviewNote = JSON.parse(options.body).note
+        return Response.json({ ok: true })
+      }
+      if (!String(url).includes('/bookmarks')) return fetch(url, options)
+      const { method, body } = options
+      if (window.failSave) {
+        window.failSave = false
+        return Response.json({ error: '저장 실패 테스트' }, { status: 400 })
+      }
+      mark = { ...mark, ...JSON.parse(body), id: -1 }
+      window.memoWrites.push({ url, method, mark })
+      if (window.holdSave) {
+        window.holdSave = false
+        await new Promise((resolve) => (window.releaseSave = resolve))
+      }
+      return Response.json(mark)
+    }
+  })
+  const saved = async () => {
+    await el('.memo-actions small').filter({ hasText: '저장됨' }).waitFor()
+    return page.evaluate(() => window.memoWrites.at(-1).mark)
+  }
+  const before = await video.boundingBox()
+  await page.keyboard.press('b')
+  const canvas = page.getByLabel('영상 위에 그리기')
+  await canvas.waitFor()
+  assert.deepEqual(await canvas.boundingBox(), before)
+  assert.ok(await video.evaluate((v) => v.paused))
+  assert.equal(await el('.memo-palette button').count(), 5)
+  const hasInk = () =>
+    canvas.evaluate((c) =>
+      c
+        .getContext('2d')
+        .getImageData(c.width / 2 - 6, c.height / 2 - 6, 12, 12)
+        .data.some(Boolean),
+    )
+  const x = before.x + before.width / 2,
+    y = before.y + before.height / 2
+  const thickness = page.getByRole('slider', { name: '선 두께' })
+  assert.equal(await thickness.inputValue(), '6')
+  assert.equal(await button('실선').getAttribute('aria-pressed'), 'true')
+  await thickness.press('End')
+  await button('직선').click()
+  assert.equal(await page.evaluate(() => window.memoWrites.length), 0)
+  await page.evaluate(() => (window.holdSave = true))
+  for (const style of ['점선', '실선']) {
+    await button(style).dblclick()
+    assert.equal(await button(style).getAttribute('aria-pressed'), 'true')
+    await page.mouse.move(x - 80, y)
+    await page.mouse.down()
+    await page.mouse.move(x + 80, y)
+    await page.mouse.up()
+    const gaps = await canvas.evaluate((c) => {
+      const ctx = c.getContext('2d')
+      const row = ctx.getImageData(c.width / 2 - 50, Math.round(c.height / 2), 100, 1)
+      return row.data.some((v, i) => i % 4 === 3 && v === 0)
+    })
+    assert.equal(gaps, style === '점선')
+    assert.equal(await canvas.evaluate((c) => c.getContext('2d').lineWidth), 20)
+    if (style === '점선') {
+      await page.getByLabel('메모 내용').fill('진입')
+      assert.equal(await page.evaluate(() => window.memoWrites.length), 1)
+      await page.evaluate(() => window.releaseSave())
+      assert.equal((await saved()).note, '진입')
+    }
+    assert.equal((await saved()).drawing[0].dashed, style === '점선')
+    await button('실행 취소').click()
+    assert.deepEqual((await saved()).drawing, [])
+  }
+  await thickness.press('Home')
+  await button('화살표').click()
+  await button('점선').click()
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 100, y + 50)
+  await page.mouse.up()
+  assert.ok(await hasInk())
+  assert.equal(await canvas.evaluate((c) => c.getContext('2d').lineWidth), 1)
+  await button('지우개').click()
+  assert.ok(await thickness.isDisabled())
+  await page.mouse.click(x + 100, y + 50)
+  assert.ok(!(await hasInk()))
+  assert.deepEqual((await saved()).drawing, [])
+  await page.keyboard.press('Control+z')
+  assert.ok(await hasInk())
+  assert.equal((await saved()).drawing[0].tool, 'arrow')
+  await button('다시 실행').click()
+  assert.ok(!(await hasInk()))
+  assert.deepEqual((await saved()).drawing, [])
+  await button('실행 취소').click()
+  await button('텍스트').click()
+  assert.ok(await button('실선').isDisabled())
+  assert.ok(await button('점선').isDisabled())
+  await page.mouse.click(x, y - 80)
+  await page.getByLabel('그림 텍스트').fill('이탈 방향')
+  assert.equal((await saved()).drawing[1].text, '이탈 방향')
+  await page.keyboard.press('Enter')
+  assert.ok(await button('다시 실행').isDisabled())
+  await page.getByLabel('메모 내용').fill('이탈')
+  const memo = await saved()
+  assert.equal(memo.note, '이탈')
+  assert.equal(memo.drawing.length, 2)
+  const writes = await page.evaluate(() => window.memoWrites)
+  assert.equal(writes[0].method, 'POST')
+  assert.ok(writes.slice(1).every((r) => r.method === 'PATCH' && r.url.endsWith('/bookmarks/-1')))
+  await page.evaluate(() => {
+    navigator.clipboard.write = async ([item]) => {
+      const image = await createImageBitmap(await item.getType('image/png'))
+      window.copiedSize = [image.width, image.height]
+    }
+  })
+  await button('이미지 복사').click()
+  await page.getByText('이미지 복사 완료').waitFor()
+  assert.deepEqual(await page.evaluate(() => window.copiedSize), [fight.width, fight.height])
+  const [download] = await Promise.all([page.waitForEvent('download'), button('PNG 저장').click()])
+  const png = readFileSync(await download.path())
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [fight.width, fight.height])
+  await el('.tabs')
+    .getByRole('button', { name: /이벤트/ })
+    .click()
+  await button('연결 및 설정').click()
+  await el('dialog').waitFor()
+  await page.keyboard.press('Escape')
+  await el('dialog').waitFor({ state: 'detached' })
+  await el('.tabs').getByRole('button', { name: /메모/ }).click()
+  assert.ok(await hasInk())
+  await page.keyboard.press('Escape')
+  await canvas.waitFor({ state: 'detached' })
+  assert.equal(await page.evaluate(() => window.memoWrites.length), writes.length)
+  await el('.memo-caption > button').click()
+  await page.evaluate(() => (window.failSave = true))
+  await page.getByLabel('메모 내용').fill('수정')
+  await el('.memo-actions small').filter({ hasText: '저장 실패' }).waitFor()
+  await button('완료').click()
+  await el('.memo-caption > button[title="수정"]').waitFor()
+  assert.equal(await page.evaluate(() => window.memoWrites.at(-1).mark.note), '수정')
+  const otherMemo = el('.marker.book:not([title*=" · 수정 · "])').last()
+  if (await otherMemo.count()) {
+    await el('.memo-caption > button').click()
+    await page.evaluate(() => {
+      window.holdSave = true
+      window.releaseSave = null
+    })
+    await page.getByLabel('메모 내용').fill('변경')
+    await page.waitForFunction(() => !!window.releaseSave)
+    await otherMemo.click()
+    await canvas.waitFor({ state: 'detached' })
+    const title = await el('.memo-caption > button').getAttribute('title')
+    await page.evaluate(() => window.releaseSave())
+    await el('.marker.book[title*=" · 변경 · "]').waitFor({ state: 'attached' })
+    assert.equal(await el('.memo-caption > button').getAttribute('title'), title)
+  }
+  await button('복기 메모').click()
+  await el('dialog textarea').fill('다음 교전')
+  await page.waitForFunction(() => window.reviewNote === '다음 교전')
+  await button('완료').click()
+  await el('dialog').waitFor({ state: 'detached' })
+  await page.reload()
+  await ready(fight.id)
+
+  await button('메모 추가').click()
+  const { bookmarks } = await get('fights/' + fight.id)
+  const i = bookmarks.findLastIndex((m) => m.drawing.length)
+  if (i >= 0) {
+    await el('.marker.book').nth(i).click()
+    await waitSeek(bookmarks[i].ms / 1000)
+    await page.getByLabel('저장한 메모 그림').waitFor()
+    assert.ok(await video.evaluate((v) => v.paused))
+  } else {
+    await slide(0.25)
+    await waitFraction(0.25, fight.duration / 1000, (await graphBox()).width)
+  }
+  await canvas.waitFor({ state: 'detached' })
 }
 async function checkNearest(entries) {
   if (!entries.length) {
@@ -543,10 +725,9 @@ try {
   assert.equal(await video.evaluate((v) => getComputedStyle(v).objectFit), 'cover')
   await button('원본 전체 보기').click()
   assert.equal(await video.evaluate((v) => getComputedStyle(v).objectFit), 'contain')
-  await el('.tabs')
-    .getByRole('button', { name: /북마크/ })
-    .click()
+  await el('.tabs').getByRole('button', { name: /메모/ }).click()
   await el('.feed .filters .text-action').waitFor()
+  await checkMemo(f)
   await el('.tabs')
     .getByRole('button', { name: /발화 기록/ })
     .click()
@@ -617,7 +798,7 @@ try {
   assert.deepEqual(errors, [])
   console.log(
     name,
-    'OK sidebar, EWAR, transport, loop, mixer, graph, zoom, hover, filters, library, mobile',
+    'OK sidebar, EWAR, transport, loop, mixer, graph, zoom, hover, memos, filters, library, mobile',
   )
 } catch (err) {
   console.error(

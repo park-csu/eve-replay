@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
-import { AudioLines, Bookmark, ChevronRight, Ellipsis, MicOff, Plus } from 'lucide-react'
+import { AudioLines, ChevronRight, MicOff, Pencil, PenTool, Plus, StickyNote } from 'lucide-react'
 import {
   groupTracks,
+  memoLabel,
   number,
   speakerColor,
   stamp,
@@ -25,11 +26,21 @@ interface PanelProps {
   detail: Detail
   time: number
   jump: Jump
+  selectMark: (mark: Mark) => void
   editMark: (mark?: Mark) => void
   showSettings: () => void
 }
 
-export function Panel({ events, pilot, detail, time, jump, editMark, showSettings }: PanelProps) {
+export function Panel({
+  events,
+  pilot,
+  detail,
+  time,
+  jump,
+  selectMark,
+  editMark,
+  showSettings,
+}: PanelProps) {
   const [tab, setTab] = useState<Tab>('current')
   const [selected, setSelected] = useState(filterKeys)
   const [voice, setVoice] = useState('')
@@ -46,7 +57,7 @@ export function Panel({ events, pilot, detail, time, jump, editMark, showSetting
   const tabs: [Tab, string, number][] = [
     ['current', '이벤트', 0],
     ['speech', '발화 기록', detail.speech.length],
-    ['bookmarks', '북마크', detail.bookmarks.length],
+    ['bookmarks', '메모', detail.bookmarks.length],
   ]
   function change(source: Tab) {
     setTab(source)
@@ -78,16 +89,17 @@ export function Panel({ events, pilot, detail, time, jump, editMark, showSetting
     )
   }
   function renderMark(mark: Mark) {
+    const label = memoLabel(mark)
     return (
       <div key={mark.id} className={'mark-row' + (time === mark.ms ? ' selected' : '')}>
-        <button onClick={() => jump(mark.ms)} className="feed-row" title={mark.note}>
+        <button onClick={() => selectMark(mark)} className="feed-row" title={label}>
           <time>{stamp(mark.ms)}</time>
-          <Bookmark size={14} fill="currentColor" />
+          {mark.drawing.length ? <PenTool size={15} /> : <StickyNote size={14} />}
           <span className="event-body">
-            <strong>{mark.note || '북마크'}</strong>
+            <strong>{label}</strong>
           </span>
         </button>
-        <Icon label="북마크 편집" icon={Ellipsis} action={() => editMark(mark)} />
+        <Icon label="메모 편집" icon={Pencil} action={() => editMark(mark)} />
       </div>
     )
   }
@@ -144,7 +156,7 @@ export function Panel({ events, pilot, detail, time, jump, editMark, showSetting
             <div className="filters">
               <button className="text-action" onClick={() => editMark()}>
                 <Plus size={15} />
-                {stamp(time)}에 북마크 추가
+                {stamp(time)}에 메모 추가
               </button>
               <div className="spacer" />
               {detail.bookmarks.length > 0 && followButton}
@@ -172,8 +184,8 @@ export function Panel({ events, pilot, detail, time, jump, editMark, showSetting
                   </>
                 ) : (
                   <>
-                    <Bookmark size={24} />
-                    저장된 북마크가 없습니다.
+                    <StickyNote size={24} />
+                    저장된 메모가 없습니다.
                   </>
                 )}
               </div>

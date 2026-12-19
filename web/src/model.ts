@@ -60,6 +60,16 @@ export interface Bookmark {
   id: number
   ms: number
   note: string
+  drawing: Stroke[]
+}
+export type Point = [number, number]
+export interface Stroke {
+  tool: 'pen' | 'line' | 'arrow' | 'circle' | 'ellipse' | 'rect' | 'text'
+  color: string
+  dashed: boolean
+  width?: number
+  points: Point[]
+  text?: string
 }
 export interface Detail {
   events: Combat[]
@@ -85,6 +95,7 @@ export const clamp = (n: number, min: number, max: number) => Math.min(Math.max(
 export const pad = (n: number) => String(n).padStart(2, '0')
 export const number = (n: number) => n.toLocaleString('en-US')
 export const title = (fight: Fight) => fight.system || 'Fight ' + pad(fight.id)
+export const memoLabel = (mark: Bookmark) => mark.note.trim() || '빈 메모'
 export function stamp(value: number, precise = false) {
   const ms = Math.max(0, Math.round(value)),
     s = Math.floor(ms / 1000)

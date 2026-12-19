@@ -1,6 +1,24 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { filterEvents, frameStep, groupTracks, speakerColor, stamp } from '../src/model.ts'
+import { filterEvents, frameStep, groupTracks, memoLabel, speakerColor, stamp } from '../src/model.ts'
+import { frameRect } from '../src/drawing.ts'
+
+test('memos without text share one label', () => {
+  assert.equal(memoLabel({ note: '', drawing: [] }), '빈 메모')
+  assert.equal(memoLabel({ note: '  ', drawing: [{ tool: 'pen' }] }), '빈 메모')
+  assert.equal(memoLabel({ note: '이탈' }), '이탈')
+})
+
+test('memo coordinates follow the video when letterboxed, cropped or resized', () => {
+  const player = { left: 50, top: 80, width: 960, height: 540 }
+  assert.deepEqual(frameRect(player, 1200, false), { left: 98, top: 80, scale: 0.45 })
+  assert.deepEqual(frameRect(player, 1200, true), { left: 50, top: 50, scale: 0.5 })
+  assert.deepEqual(frameRect({ ...player, width: 480, height: 270 }, 1080, false), {
+    left: 50,
+    top: 80,
+    scale: 0.25,
+  })
+})
 
 test('same tick preserves every logged row', () => {
   const rows = Array.from({ length: 5 }, (_, id) => ({ ms: 1000, kind: 'dealt', target: 'Pilot', id }))

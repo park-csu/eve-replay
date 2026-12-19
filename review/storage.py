@@ -1,3 +1,4 @@
+import json
 import os
 import sqlite3
 from collections import Counter
@@ -47,7 +48,8 @@ CREATE TABLE IF NOT EXISTS speech (
 );
 CREATE INDEX IF NOT EXISTS speech_time ON speech(fight,start_ms);
 CREATE TABLE IF NOT EXISTS bookmarks (
-  id INTEGER PRIMARY KEY, fight INTEGER REFERENCES fights(id), ms INTEGER NOT NULL, note TEXT NOT NULL
+  id INTEGER PRIMARY KEY, fight INTEGER REFERENCES fights(id), ms INTEGER NOT NULL, note TEXT NOT NULL,
+  drawing TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS bookmark_time ON bookmarks(fight,ms);
 """
@@ -62,13 +64,19 @@ class Storage:
         cfg.cache.mkdir(mode=0o700, exist_ok=True)
         with self.session() as db:
             db.executescript(SCHEMA)
-            if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+            if "drawing" not in {r["name"] for r in db.execute("PRAGMA table_info(bookmarks)")}:
+                db.execute("ALTER TABLE bookmarks ADD COLUMN drawing TEXT NOT NULL DEFAULT '[]'")
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version == 0:
                 # Reparse affected v0.1.0 logs when the originals are available.
                 db.execute(
                     """UPDATE logs SET modified=NULL WHERE id IN (
                        SELECT log FROM events WHERE kind='other' AND text LIKE '% GJ energy %')"""
                 )
-                db.execute("PRAGMA user_version=1")
+            if version < 2:
+                for fight in db.execute("SELECT * FROM fights WHERE available=1"):
+                    summarize(db, fight)
+                db.execute("PRAGMA user_version=2")
 
     @contextmanager
     def session(self):
@@ -119,7 +127,7 @@ class Storage:
                     )
                 ],
                 "bookmarks": [
-                    dict(r)
+                    bookmark_data(r)
                     for r in db.execute(
                         "SELECT * FROM bookmarks WHERE fight=? ORDER BY ms,id", (fid,)
                     )
@@ -149,17 +157,24 @@ class Storage:
                 if values is None:
                     db.execute("DELETE FROM bookmarks WHERE id=?", (bid,))
                     return
-                values = dict(entry) | values
+                values = bookmark_data(entry) | values
             ms, note = values.get("ms"), values.get("note", "")
             if type(ms) is not int or not 0 <= ms <= fight["duration"]:
                 raise ValueError("영상 안의 시간을 선택하세요.")
+            drawing = values.get("drawing", [])
+            if not isinstance(drawing, list):
+                raise ValueError("그림 형식을 확인하세요.")
+            data = json.dumps(drawing, ensure_ascii=False, separators=(",", ":"))
             if bid is None:
                 bid = db.execute(
-                    "INSERT INTO bookmarks(fight,ms,note) VALUES(?,?,?)", (fid, ms, note)
+                    "INSERT INTO bookmarks(fight,ms,note,drawing) VALUES(?,?,?,?)",
+                    (fid, ms, note, data),
                 ).lastrowid
             else:
-                db.execute("UPDATE bookmarks SET ms=?,note=? WHERE id=?", (ms, note, bid))
-            return {"id": bid, "ms": ms, "note": note, "fight": fid}
+                db.execute(
+                    "UPDATE bookmarks SET ms=?,note=?,drawing=? WHERE id=?", (ms, note, data, bid)
+                )
+            return {"id": bid, "ms": ms, "note": note, "fight": fid, "drawing": drawing}
 
     def save_speech(self, fid, segments):
         with self.session() as db:
@@ -190,6 +205,10 @@ class Storage:
                 )
                 count += cursor.rowcount
             return count
+
+
+def bookmark_data(row):
+    return dict(row) | {"drawing": json.loads(row["drawing"])}
 
 
 def fetch(db, fid):
@@ -228,12 +247,24 @@ def summarize(db, fight):
     entries = events(db, fight)
     total = Counter()
     chars = set()
-    people = set()
+    pilots = set()
+    untagged = set()
+    missed = set()
     for e in entries:
         total[e["kind"]] += e["amount"] or 0
         if e["observer"]:
             chars.add(e["observer"])
-        people.update((e["source"], e["target"]))
+        # Player misses include a weapon but omit hulls on both sides.
+        if e["source_ship"] or (e["kind"] == "miss" and e["module"]):
+            pilots.add(e["source"])
+        else:
+            untagged.add(e["source"])
+        if e["target_ship"]:
+            pilots.add(e["target"])
+        elif e["kind"] == "miss":
+            missed.add(e["target"])
+        else:
+            untagged.add(e["target"])
     fid = fight["id"]
     system = next((e["system"] for e in entries if e["system"]), None)
     db.execute(
@@ -249,10 +280,9 @@ def summarize(db, fight):
             system,
         ),
     )
+    people = chars | pilots | (missed - untagged)
     db.execute("DELETE FROM people WHERE fight=?", (fid,))
-    db.executemany(
-        "INSERT INTO people VALUES (?,?,?)", ((fid, p, p in chars) for p in (people | chars) if p)
-    )
+    db.executemany("INSERT INTO people VALUES (?,?,?)", ((fid, p, p in chars) for p in people if p))
 
 
 def read_log(path: Path):

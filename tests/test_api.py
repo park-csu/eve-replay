@@ -49,12 +49,33 @@ async def test_edit_fight_and_bookmarks(service):
     initial = (await (await client.get("/api/fights")).json())[0]
     assert all(initial[k] == v for k, v in body.items())
     entry = await client.post(FID + "/bookmarks", json={"note": "A", "ms": 3001})
-    event = FID + "/bookmarks/" + str((await entry.json())["id"])
+    mark = await entry.json()
+    assert mark["drawing"] == []
+    event = FID + "/bookmarks/" + str(mark["id"])
     assert (await client.patch(event, json={"note": "B"})).status == 200
     assert (await client.patch(event, json={"ms": 99999})).status == 400
     assert (await (await client.get(FID)).json())["bookmarks"][0]["note"] == "B"
     assert (await client.delete(event)).status == 200
     assert not (await (await client.get(FID)).json())["bookmarks"]
+
+
+async def test_memo_drawing_and_note_can_be_edited_separately(service):
+    _, client = service
+    drawing = [
+        {"tool": "arrow", "points": [[90, 20], [45, 70]], "color": "#ffda45", "dashed": True},
+        {"tool": "text", "points": [[25, 15]], "text": "이탈", "color": "#ffffff", "dashed": False},
+    ]
+    path = FID + "/bookmarks"
+    entry = await client.post(path, json={"ms": 5000, "drawing": drawing})
+    mark = await entry.json()
+    assert mark["drawing"] == drawing and mark["note"] == ""
+    path += "/" + str(mark["id"])
+    assert (await client.patch(path, json={"note": "타겟 전환"})).status == 200
+    [saved] = (await (await client.get(FID)).json())["bookmarks"]
+    assert saved == mark | {"note": "타겟 전환"}
+    assert (await client.patch(path, json={"drawing": {}})).status == 400
+    cleared = await client.patch(path, json={"drawing": []})
+    assert await cleared.json() == saved | {"drawing": []}
 
 
 async def test_media_ranges_and_version(service):

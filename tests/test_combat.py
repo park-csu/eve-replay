@@ -6,7 +6,7 @@ from conftest import add_fight
 from review import media
 from review.combat import parse_line
 from review.index import Indexer
-from review.storage import index_logs
+from review.storage import Storage, index_logs
 from review.voice import Segment
 
 STAMP = round(dt.datetime(2026, 12, 13, 18, 30, 15, tzinfo=dt.UTC).timestamp() * 1000)
@@ -101,6 +101,59 @@ def test_one_row_per_drone_incremental_log_and_offset(store):
     store.update(1, {"offset": -2000})
     assert not store.detail(1)["events"]
     assert store.library()[0]["taken"] == 0
+
+
+def test_pilot_list_skips_rats_but_keeps_their_combat_events(store):
+    add_fight(store, STAMP - 1000)
+    lines = [
+        HIT,
+        "48 from Centatis Wraith - Grazes",
+        "346 from Sansha Cruise Missile Battery - Mjolnir Cruise Missile - Hits",
+        "326 to Sansha's Demonwight Stormlord - 425mm AutoCannon II - Hits",
+        "Centatis Specter misses you completely",
+        "Your Warrior II misses Centatis Specter completely - Warrior II",
+        "Your Warrior II misses Scout Alt completely - Warrior II",
+        "Other Gunner misses you completely - Small Focused Pulse Laser II",
+        "Warrior II belonging to Drone Owner misses you completely - Warrior II",
+        "27 from Other Gunner - Heavy Pulse Laser II - Hits",
+        "Warp disruption attempt from Guristas Icejacker Gila to ORE Frostguard Fennec",
+        "Warp scramble attempt from you to <font size=14>Claw</font> <font size=12>Scout</font>",
+        "14 GJ energy neutralized Sansha's Darkling Frostwight - Sansha's Darkling Frostwight",
+    ]
+    (store.cfg.logs / "mixed.txt").write_text(
+        "Listener: Me\n" + "".join(PREFIX + line + "\n" for line in lines)
+    )
+    with store.session() as db:
+        index_logs(db, store.cfg.logs)
+    [fight] = store.library()
+    assert fight["pilots"] == [
+        "Drone Owner",
+        "Me",
+        "Other Gunner",
+        "Other Name",
+        "Scout",
+        "Scout Alt",
+    ]
+    assert fight["characters"] == ["Me"]
+    assert (fight["dealt"], fight["taken"], fight["event_count"]) == (340, 421, len(lines))
+    events = store.detail(1)["events"]
+    assert events[1]["source"] == "Centatis Wraith"
+    assert events[3]["target"] == "Sansha's Demonwight Stormlord"
+
+
+def test_existing_pilot_lists_are_rebuilt_from_stored_events(store):
+    add_fight(store, STAMP - 1000)
+    with store.session() as db:
+        db.execute("PRAGMA user_version=1")
+        db.execute("INSERT INTO people VALUES (1, 'Centatis Wraith', 0)")
+        db.execute(
+            """INSERT INTO events(utc,observer,kind,text,amount,source,target)
+               VALUES (?, 'Me', 'taken', '48 from Centatis Wraith - Grazes', 48, 'Centatis Wraith', 'Me')""",
+            (STAMP,),
+        )
+    [fight] = Storage(store.cfg).library()
+    assert fight["pilots"] == ["Me"]
+    assert fight["taken"] == 48
 
 
 def test_log_rename_removal_and_restore_do_not_duplicate_hits(store, tmp_path):

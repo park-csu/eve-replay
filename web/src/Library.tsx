@@ -3,7 +3,7 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   AudioLines,
-  Bookmark,
+  StickyNote,
   CalendarDays,
   ChevronRight,
   FileText,
@@ -63,7 +63,7 @@ export function Library({ fights, open, star, note }: Props) {
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="시스템, Pilot, 날짜, 메모 검색"
+              placeholder="시스템, Pilot, 날짜, 복기 메모 검색"
               aria-label="전투 검색"
             />
             {query && <Icon icon={X} label="검색어 지우기" action={() => setQuery('')} />}
@@ -80,8 +80,8 @@ export function Library({ fights, open, star, note }: Props) {
             <option value="">전체 전투</option>
             <option value="voice">발화 기록 있음</option>
             <option value="damage">피해 받음</option>
-            <option value="book">북마크 있음</option>
-            <option value="note">메모 있음</option>
+            <option value="book">메모 있음</option>
+            <option value="note">복기 메모 있음</option>
           </Choice>
           <button
             className={'btn star-toggle' + (onlyStars ? ' on' : '')}
@@ -151,8 +151,8 @@ export function Library({ fights, open, star, note }: Props) {
                     {number(f.taken)}
                   </span>
                   <span className="entry-records">
-                    <span>
-                      <Bookmark size={13} />
+                    <span title="메모">
+                      <StickyNote size={13} />
                       {f.bookmark_count || '–'}
                     </span>
                     <span>

@@ -43,6 +43,14 @@ Options for both installers: `--no-legcord` skips Legcord setup; Windows also su
   - **Graphs & Events**: 1/5/10/30s dealt & taken DPS, Tackle (`S` Warp Scrambler, `D` Warp Disruptor, `↗` outgoing / `↙` incoming), net Capacitor Warfare (GJ/s), and per-pilot filtering.
   - **Sync**: EVE Gamelogs are 1-second precision (UTC internally, KST display). If logs drift from video, shift them in ±1s steps via **동기화** (Sync).
 
+## Annotate a Frame
+
+Press `B` or click **메모 추가** to pause and draw directly on the video. Draw freehand, add lines, arrows, circles, ellipses, rectangles or text, and choose from five colors. For lines and shapes, choose **실선** (solid) or **점선** (dashed) and adjust **두께** (width) from 1 to 20. The eraser removes a whole stroke, shape or text label at a time.
+
+Click a memo on the timeline or in the **메모** tab to pause on its frame and see the drawing. Click the pencil to edit. Playback hides the drawing. **이미지 복사** copies the annotated frame to the clipboard and **PNG 저장** downloads it at the original video resolution.
+
+Each stroke, erasure, undo and redo saves automatically. Text on the video, memo text and the fight’s **복기 메모** (review note) save as you type. Click **완료** or press `Esc` to close the editor and keep your changes.
+
 ## Shortcuts
 
 | Key / Action | Effect |
@@ -52,7 +60,9 @@ Options for both installers: `--no-legcord` skips Legcord setup; Windows also su
 | `,` / `.` | Previous / next frame |
 | `I` / `O`, `Esc` | Set loop start/end, clear loop |
 | `R` | Toggle ±5s loop around playhead |
-| `B` | Add bookmark at current time |
+| `B` | Add a memo to the current frame |
+| `Ctrl + Z` / `Ctrl + Y` or `Ctrl + Shift + Z` | Undo / redo a drawing action |
+| `Esc` (editing a memo) | Cancel the current text label or close the editor |
 | Click / drag timeline | Seek |
 | `Shift` + drag (zoomed) | Pan visible range |
 

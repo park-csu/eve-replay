@@ -34,17 +34,17 @@ import { Timeline } from './Timeline'
 import { Icon } from './controls'
 import logo from './mark.svg'
 
-type SelectModal = (modal: Modal) => void
 interface ReviewProps {
   fight: Fight
   detail: Detail
   sidebar: boolean
-  show: SelectModal
+  show: (modal: Modal) => void
   modalOpen: boolean
+  onMemoChange: (change: Bookmark | string | null) => void
   recording: boolean
 }
-function Review({ fight: f, detail, sidebar, show, modalOpen, recording }: ReviewProps) {
-  const p = usePlayback(f)
+function Review({ fight: f, detail, sidebar, show, modalOpen, onMemoChange, recording }: ReviewProps) {
+  const p = usePlayback(f, detail.bookmarks)
   const [pilot, setPilot] = useState('')
   const tracks = useMemo(() => groupTracks(detail.speech), [detail.speech])
   const active = tracks.flatMap((track) => {
@@ -63,11 +63,11 @@ function Review({ fight: f, detail, sidebar, show, modalOpen, recording }: Revie
     p.jump(start)
     if (!p.playing) p.toggle()
   }
-  const editMark = (mark?: Bookmark) => show({ kind: 'mark', fight: f, mark, ms: mark?.ms ?? p.time })
   const keys = useRef<(e: KeyboardEvent) => void>(() => {})
   keys.current = (e) => {
     if (
       modalOpen ||
+      p.draft ||
       e.ctrlKey ||
       e.metaKey ||
       e.altKey ||
@@ -101,7 +101,7 @@ function Review({ fight: f, detail, sidebar, show, modalOpen, recording }: Revie
         p.mark(true)
         break
       case 'b':
-        editMark()
+        p.editMark()
         break
       case 'escape':
         p.setLoop([null, null])
@@ -119,14 +119,15 @@ function Review({ fight: f, detail, sidebar, show, modalOpen, recording }: Revie
   return (
     <main className={'review' + (sidebar ? ' with-sidebar' : '')}>
       <div className="workspace">
-        <Player fight={f} p={p} active={active} repeat={repeat} />
+        <Player fight={f} p={p} active={active} repeat={repeat} onMemoChange={onMemoChange} />
         <Panel
           detail={detail}
           events={analysis}
           pilot={pilot}
           time={p.time}
           jump={p.jump}
-          editMark={editMark}
+          selectMark={p.selectMark}
+          editMark={p.editMark}
           showSettings={() => show({ kind: 'settings' })}
         />
       </div>
@@ -139,8 +140,9 @@ function Review({ fight: f, detail, sidebar, show, modalOpen, recording }: Revie
         time={p.time}
         loop={p.loop}
         jump={p.jump}
+        selectMark={p.selectMark}
         playing={p.playing}
-        editMark={editMark}
+        editMark={p.editMark}
         recording={recording}
       />
     </main>
@@ -168,6 +170,18 @@ export function App() {
   const plugin = status?.plugin
   function open(item: Fight) {
     location.hash = String(item.id)
+  }
+  function changeMemo(change: Bookmark | string | null) {
+    if (typeof change === 'string') return setError(change)
+    if (!change) return refresh()
+    setDetail((current) => {
+      if (!current || current.id !== f?.id) return current
+      const { value } = current
+      const bookmarks = value.bookmarks.filter((m) => m.id !== change.id)
+      bookmarks.push(change)
+      bookmarks.sort((a, b) => a.ms - b.ms || a.id - b.id)
+      return { ...current, value: { ...value, bookmarks } }
+    })
   }
   useEffect(() => {
     const hash = () => setRoute(location.hash)
@@ -410,6 +424,7 @@ export function App() {
           recording={!!status?.recording}
           detail={detail.value}
           modalOpen={!!modal}
+          onMemoChange={changeMemo}
           show={show}
         />
       ) : (

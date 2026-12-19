@@ -1,5 +1,8 @@
 *.cmd text eol=crlf
 scripts/check text eol=lf
 scripts/install text eol=lf
+scripts/finish-install text eol=lf
+scripts/package-linux text eol=lf
+scripts/linux/* text eol=lf
 scripts/rollback text eol=lf
 obs/build-aux/install-flatpak text eol=lf

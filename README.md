@@ -2,6 +2,10 @@
 
 EVE Online 전투를 OBS로 녹화하고, [복기 대시보드](http://127.0.0.1:8794/)에서 영상과 전투 로그, Discord 발화 구간을 같은 타임라인으로 확인한다. 이 저장소 하나를 복제하면 필요한 소스가 모두 들어 있다.
 
+**통합 설치 파일** · [Windows x64 ZIP](https://github.com/park-csu/eve-replay/releases/latest/download/EVE-Replay-Windows-x64.zip) · [Linux x86_64 tar.gz](https://github.com/park-csu/eve-replay/releases/latest/download/EVE-Replay-Linux-x86_64.tar.gz) · [릴리스와 SHA-256 체크섬](https://github.com/park-csu/eve-replay/releases/latest)
+
+두 파일 모두 OBS 플러그인, Legcord 플러그인과 대시보드를 포함한다. [설치와 시작](#설치와-시작)에서 운영체제별 준비 사항을 확인한다.
+
 | 경로 | 역할 |
 | --- | --- |
 | [obs/](obs/README.md) | Fight Recorder가 영어 EVE Gamelog에서 전투를 감지하고 리플레이와 본 녹화를 `Fight *.mkv`로 병합한다. |
@@ -38,7 +42,17 @@ OBS 플러그인은 [JesseSwale/obs-fightrecorder 0.5.0](https://github.com/Jess
 
 ### Linux Flatpak
 
-Fedora 사용자 세션에서 OBS Studio Flatpak, Python 3.12 이상, uv, Node.js 24와 npm, FFmpeg와 FFprobe를 사용한다. OBS 플러그인을 빌드하려면 CMake 3.24 이상, Ninja와 C/C++17 컴파일러가 필요하다. 발화 기록을 쓰려면 Legcord Flatpak을 설치한다.
+systemd 사용자 세션에서 OBS Studio Flatpak, Python 3.12 이상, uv, FFmpeg와 FFprobe를 사용한다. 발화 기록을 쓰려면 Legcord Flatpak을 설치한다.
+
+**통합 압축 파일로 설치**할 때는 계속 사용할 폴더에 압축을 풀고 아래 명령을 실행한다. OBS Studio 33.0.3 Flatpak과 Fedora x86_64에서 검증한 플러그인과 웹 빌드가 들어 있다. 첫 설치 시 uv가 잠금 파일에 지정된 Python 의존성을 내려받는다. 로그인 시 이 폴더에서 대시보드가 실행된다.
+
+```sh
+tar -xzf EVE-Replay-Linux-x86_64.tar.gz
+cd EVE-Replay-Linux-x86_64
+./Install.sh
+```
+
+**Git에서 설치**할 때는 Node.js 24와 npm도 준비한다. OBS 플러그인을 빌드하려면 CMake 3.24 이상, Ninja와 C/C++17 컴파일러가 필요하다. 저장소 루트에서 실행한다.
 
 ```sh
 ./scripts/install --with-obs
@@ -46,7 +60,8 @@ systemctl --user status eve-replay.service
 ```
 
 - `./scripts/install`로 대시보드와 Legcord 플러그인만 갱신할 수 있다. OBS 플러그인만 갱신하려면 `./obs/build-aux/install-flatpak`을 실행한다.
-- Linux에서는 Tailscale 접속을 기본으로 시도한다. `./scripts/install --local-only`로 설치하면 루프백에서만 접속할 수 있다. `--no-legcord`는 Legcord 설정을 건드리지 않는다.
+- Linux에서는 Tailscale 접속을 기본으로 시도한다. `--local-only`를 붙이면 루프백에서만 접속할 수 있다. `--no-legcord`는 Legcord 설정을 건드리지 않는다. 두 옵션은 `./Install.sh --local-only --no-legcord`처럼 함께 쓸 수 있다.
+- [Linux용 OBS 플러그인 단독 파일](https://github.com/park-csu/eve-replay/releases/latest/download/obs-fightrecorder-Linux-x86_64.tar.gz)을 받았다면 OBS를 종료하고 `obs-fightrecorder` 폴더를 `~/.var/app/com.obsproject.Studio/config/obs-studio/plugins/` 아래에 복사한다.
 
 ### 설치 후 확인
 
@@ -108,7 +123,7 @@ Legcord 1.3.0의 렌더러 플러그인이 [Shelter Flux API](https://shelter.uw
 
 Linux는 `./scripts/check`, Windows는 `.\scripts\check-windows.cmd`를 실행한다. Windows에서 OBS 설치 경로가 다르면 `EVE_OBS_BIN`을 `bin\64bit` 폴더로 지정한다. 두 명령은 잠금 파일에 맞게 의존성을 설치하고 Python 검사, 웹·Legcord 테스트, 프런트엔드 빌드, 해당 OS의 OBS 플러그인 빌드와 녹화·병합 테스트를 실행한다. 서비스와 플러그인을 설치하거나 재시작하지 않는다.
 
-Windows에서 `python scripts\package-windows.py`를 실행하면 `dist\EVE-Replay-Windows-x64.zip`을 만든다. Linux 개별 검사와 추가 테스트는 다음과 같다.
+Windows에서 `python scripts\package-windows.py`를 실행하면 `dist\EVE-Replay-Windows-x64.zip`을 만든다. Linux에서는 `./scripts/package-linux`가 현재 Git 커밋의 소스를 별도 폴더에서 빌드해 `dist/EVE-Replay-Linux-x86_64.tar.gz`를 만든다. Linux 개별 검사와 추가 테스트는 다음과 같다.
 
 ```sh
 .venv/bin/pytest -q
@@ -126,6 +141,6 @@ OBS 녹화 검사는 빌드 후 별도 Sway 세션과 임시 OBS 프로필에서
 
 Windows에서는 Legcord를 종료하고 ZIP의 `Rollback.cmd` 또는 `.\scripts\windows.cmd remove`를 실행한다. 자동 시작과 Legcord 플러그인을 제거한다. 녹화와 데이터베이스를 보존한다. OBS 플러그인까지 지우려면 OBS를 닫고 이 저장소로 설치한 `obs-fightrecorder` 플러그인 폴더만 삭제한다.
 
-Linux에서는 Legcord를 종료하고 저장소 루트에서 `./scripts/rollback`을 실행한 뒤 Legcord를 다시 연다. 사용자 서비스와 Legcord 플러그인을 제거하고 기존 활성화 설정을 복원한다. 원본, 데이터베이스와 캐시는 보존한다. OBS 플러그인은 그대로 남는다. 필요하면 [Fight Recorder 제거 안내](obs/README.md#linux-with-obs-flatpak)를 따른다.
+Linux에서는 Legcord를 종료하고 설치 폴더에서 `./scripts/rollback`을 실행한 뒤 Legcord를 다시 연다. 사용자 서비스와 Legcord 플러그인을 제거하고 기존 활성화 설정을 복원한다. 원본, 데이터베이스와 캐시는 보존한다. OBS 플러그인은 그대로 남는다. 필요하면 [Fight Recorder 제거 안내](obs/README.md#linux-with-obs-flatpak)를 따른다.
 
 서비스를 잠시 중지하려면 `systemctl --user stop eve-replay`를, 다시 시작하려면 `systemctl --user start eve-replay`를 사용한다.

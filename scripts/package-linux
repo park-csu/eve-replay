@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Build from a clean Git snapshot, without touching the installed plugins or dashboard.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if (( $# > 2 )) || [[ $(uname -m) != x86_64 ]]; then
+    echo "Usage on Linux x86_64: $0 [git-ref [prebuilt-plugin-directory]]" >&2
+    exit 2
+fi
+rev=$(git rev-parse --verify --end-of-options "${1:-HEAD}^{commit}")
+name=EVE-Replay-Linux-x86_64
+plugin=obs-fightrecorder
+mkdir -p dist
+work=$(mktemp -d "$PWD/dist/.package-linux.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+src=$work/src
+out=$work/$name
+mkdir -p "$src" "$out"/{web,scripts,licenses,obs/{bin/64bit,build-aux}}
+git archive "$rev" -- web review legcord obs pyproject.toml uv.lock scripts/rollback | tar -xf - -C "$src"
+
+if [[ -n ${2:-} ]]; then
+    cmp "$2/data/locale/en-US.ini" "$src/obs/data/locale/en-US.ini"
+    install -m755 "$2/bin/64bit/$plugin.so" "$out/obs/bin/64bit/"
+else
+    "$src/obs/build-aux/install-flatpak" --build-only
+    install -m755 -s "$src/obs/build_flatpak/$plugin.so" "$out/obs/bin/64bit/"
+fi
+cp -r "$src/obs/data" "$src/obs/LICENSE" "$src/obs/README.md" "$out/obs/"
+git archive --format=tar.gz --prefix=eve-replay/ "$rev" -- obs README.md > "$out/obs/source.tar.gz"
+install -m755 scripts/linux/install-flatpak "$out/obs/build-aux/"
+install -m755 scripts/linux/Install.sh "$out/"
+install -m755 scripts/finish-install "$src/scripts/rollback" "$out/scripts/"
+cp -r "$src"/{review,legcord,pyproject.toml,uv.lock} README.md "$out/"
+echo "$rev" > "$out/REVISION"
+
+npm --prefix "$src/web" ci --no-audit --no-fund
+npm --prefix "$src/web" run build
+mv "$src/web/dist" "$out/web/"
+for pkg in react react-dom scheduler lucide-react @fontsource/ibm-plex-mono \
+    @fontsource-variable/noto-sans-kr @fontsource-variable/space-grotesk; do
+    cp "$src/web/node_modules/$pkg/LICENSE" "$out/licenses/${pkg//\//-}.txt"
+done
+tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$(git show -s --format=%ct "$rev")" \
+    -C "$work" -czf "$work/$name.tar.gz" "$name"
+mv "$work/$name.tar.gz" dist/
+echo "$PWD/dist/$name.tar.gz"

@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Called by review.installer in the prebuilt distribution.
+set -euo pipefail
+app=com.obsproject.Studio
+name=obs-fightrecorder
+root=$(cd "$(dirname "$0")/.." && pwd)
+dest="${OBS_CONFIG_HOME:?}/plugins/$name"
+module="$root/bin/64bit/$name.so"
+if [[ $(flatpak info --show-ref "$app") != app/"$app"/x86_64/* ]]; then
+    echo 'OBS Studio Flatpak x86_64 설치가 필요합니다.' >&2
+    exit 1
+fi
+
+# Check the libraries in the actual OBS runtime before replacing a working module.
+deps=$(flatpak run --unshare=network --env=LC_ALL=C --filesystem="$root/bin:ro" \
+    --command=ldd "$app" "$module" 2>&1) || { echo "$deps" >&2; exit 1; }
+if [[ "$deps" == *"not found"* ]]; then
+    echo "$deps" >&2
+    echo 'OBS Flatpak을 업데이트하거나 소스에서 플러그인을 빌드하세요.' >&2
+    exit 1
+fi
+install -d "$dest/bin/64bit" "$dest/data/locale"
+temp=$(mktemp "$dest/bin/64bit/.fightrecorder-XXXXXX")
+trap 'rm -f "$temp"' EXIT
+install -m 755 "$module" "$temp"
+install -m 644 "$root/data/locale/en-US.ini" "$dest/data/locale/en-US.ini"
+mv -f "$temp" "$dest/bin/64bit/$name.so"
+echo "Installed $dest/bin/64bit/$name.so"

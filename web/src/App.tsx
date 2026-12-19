@@ -244,7 +244,7 @@ export function App() {
       ? 'Legcord 오류'
       : !plugin?.ready
         ? 'Legcord 대기'
-        : plugin.channel && plugin.allowed.includes(plugin.channel)
+        : plugin.channel
           ? '발화 연동 중'
           : 'Legcord 연결'
   return (
@@ -343,6 +343,7 @@ export function App() {
               </button>
             </div>
           )}
+          {library && f && <Icon icon={RefreshCw} label="다시 검색" action={scan} />}
           <Icon
             label="연결 및 설정"
             icon={Settings}
@@ -378,9 +379,9 @@ export function App() {
         </div>
       )}
       {status?.errors.length ? (
-        <button onClick={() => show({ kind: 'settings' })} className="alert">
+        <div className="alert" role="alert" title={status.errors.join('\n')}>
           {status.errors[0]}
-        </button>
+        </div>
       ) : null}
       {!fights ? (
         <div className="empty main-empty">전투 라이브러리 불러오는 중…</div>
@@ -414,15 +415,7 @@ export function App() {
       ) : (
         <div className="empty main-empty">전투 기록 불러오는 중…</div>
       )}
-      {modal && (
-        <Dialogs
-          modal={modal}
-          status={status}
-          close={() => show(null)}
-          refresh={refresh}
-          rescan={scan}
-        />
-      )}
+      {modal && <Dialogs modal={modal} status={status} close={() => show(null)} refresh={refresh} />}
     </>
   )
 }

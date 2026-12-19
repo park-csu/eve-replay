@@ -165,9 +165,9 @@ export function Panel({ events, pilot, detail, time, jump, editMark, showSetting
                   <>
                     <MicOff size={25} />
                     <strong>이 영상에는 발화 기록이 없습니다</strong>
-                    <span>Legcord 연결 후 허용한 채널의 발화만 표시됩니다.</span>
+                    <span>Legcord 플러그인이 켜져 있으면 발화 구간이 자동으로 기록됩니다.</span>
                     <button className="text-action" onClick={showSettings}>
-                      연결 설정 열기 <ChevronRight size={13} />
+                      Legcord 연결 확인 <ChevronRight size={13} />
                     </button>
                   </>
                 ) : (

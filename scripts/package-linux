@@ -25,11 +25,11 @@ else
     install -m755 -s "$src/obs/build_flatpak/$plugin.so" "$out/obs/bin/64bit/"
 fi
 cp -r "$src/obs/data" "$src/obs/LICENSE" "$src/obs/README.md" "$out/obs/"
-git archive --format=tar.gz --prefix=eve-replay/ "$rev" -- obs README.md > "$out/obs/source.tar.gz"
+git archive --format=tar.gz --prefix=eve-replay/ "$rev" -- obs README.md README.ko.md > "$out/obs/source.tar.gz"
 install -m755 scripts/linux/install-flatpak "$out/obs/build-aux/"
 install -m755 scripts/linux/Install.sh "$out/"
 install -m755 scripts/finish-install "$src/scripts/rollback" "$out/scripts/"
-cp -r "$src"/{review,legcord,pyproject.toml,uv.lock} README.md "$out/"
+cp -r "$src"/{review,legcord,pyproject.toml,uv.lock} README.md README.ko.md "$out/"
 echo "$rev" > "$out/REVISION"
 
 npm --prefix "$src/web" ci --no-audit --no-fund

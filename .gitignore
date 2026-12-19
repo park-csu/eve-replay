@@ -14,9 +14,6 @@ dist/
 .env.*
 !.env.example
 *.sqlite*
-bridge.key
-tailscale-owner
-legcord-original-flag.json
 
 # OBS recordings, game logs and generated media
 *.mkv

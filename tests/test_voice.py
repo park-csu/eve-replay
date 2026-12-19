@@ -1,6 +1,6 @@
-import pytest
 from conftest import add_fight
 
+from review.storage import Storage
 from review.sync import Timeline
 from review.voice import Voice
 
@@ -22,14 +22,9 @@ def state(v, when, *speakers, channel=CHANNEL, boundary=False):
     )
 
 
-def test_consent_and_only_fight_overlap(store):
+def test_auto_record_only_fight_overlap(store):
     add_fight(store, 10000)
-    v = Voice(store)
-    state(v, 5000, ME)
-    assert not v.open
-    v.consent(CHANNEL, True, 5100)
-    state(v, 6000, ME, ALT, channel="654321")
-    assert not v.open
+    v = Voice(store.cfg.replay_seconds)
     state(v, 7000, ME)
     state(v, 8000)
     state(v, 9500, ALT)
@@ -56,9 +51,8 @@ def test_consent_and_only_fight_overlap(store):
     assert not v.pending and not v.open and not v.recent
 
 
-def test_reconnect_nickname_and_revocation(store):
-    v = Voice(store)
-    v.consent(CHANNEL, True, 1000)
+def test_reconnect_and_nickname(store):
+    v = Voice(store.cfg.replay_seconds)
     state(v, 2000, ME, ALT)
     state(v, 3000, ME, boundary=True)
     state(v, 3100, ME, ALT)
@@ -73,33 +67,46 @@ def test_reconnect_nickname_and_revocation(store):
         ("Now", 3200, 3400),
         ("Pilot Me", 3450, 4000),
     ]
-    v.consent(CHANNEL, False, 4200)
-    assert not v.pending and not v.allowed
-    state(v, 4400, ME)
+
+
+def test_switch_channels_while_speaking(store):
+    v = Voice(store.cfg.replay_seconds)
+    state(v, 1000, ME)
+    state(v, 2000, ME, channel="654321")
+    state(v, 3000, channel=None)
     assert not v.open
+    assert [(s.channel, s.start, s.end) for s in v.pending] == [
+        (CHANNEL, 1000, 2000),
+        ("654321", 2000, 3000),
+    ]
 
 
-def test_revocation_invalidates_already_queued_writes(store):
+def test_existing_catalog_keeps_annotations_and_accepts_speech(store):
     add_fight(store, 1000)
-    v = Voice(store)
-    v.consent(CHANNEL, True, 1100)
+    store.update(1, {"note": "기존 메모", "offset": 1500})
+    with store.session() as db:
+        db.executescript("""
+            ALTER TABLE fights ADD COLUMN verified INTEGER;
+            ALTER TABLE fights ADD COLUMN wait INTEGER;
+            CREATE TABLE consent (channel TEXT PRIMARY KEY, since INTEGER);
+            CREATE TABLE clock_gaps (lo INTEGER PRIMARY KEY, hi INTEGER);
+            CREATE TABLE fight_gaps (fight INTEGER, lo INTEGER, hi INTEGER);
+            INSERT INTO fight_gaps VALUES (1, 1500, 2000);
+        """)
+    reopened = Storage(store.cfg)
+    [fight] = reopened.library()
+    assert (fight["note"], fight["offset"]) == ("기존 메모", 1500)
+    assert not {"verified", "wait", "gaps"}.intersection(fight)
+    v = Voice(store.cfg.replay_seconds)
     state(v, 1200, ME)
     state(v, 2400)
-    queued = v.matching(Timeline(1000, 31000), 2500)
-    assert len(queued) == 1
-    v.consent(CHANNEL, False, 2600)
-    assert store.save_speech(1, queued) == 0
-    v.consent(CHANNEL, True, 2800)
-    assert store.save_speech(1, queued) == 0
-    state(v, 3000, ME)
-    state(v, 4200)
-    assert store.save_speech(1, v.matching(Timeline(1000, 31000), 4300)) == 1
-    assert [s["start_utc"] for s in store.detail(1)["speech"]] == [3000]
+    reopened.save_speech(1, v.pending)
+    [speech] = reopened.detail(1)["speech"]
+    assert (speech["start_ms"], speech["end_ms"]) == (200, 1400)
 
 
-def test_memory_window_and_sleep(store):
-    v = Voice(store)
-    v.consent(CHANNEL, True, 0)
+def test_memory_window_and_timeout(store):
+    v = Voice(store.cfg.replay_seconds)
     state(v, 9000, ME)
     state(v, 11000)
     v.expire(13000, recording=True)
@@ -113,13 +120,10 @@ def test_memory_window_and_sleep(store):
     state(v, 601000, ALT)
     assert not v.pending
     assert v.open[ALT["id"]].start == 601000
-    with pytest.raises(ValueError):
-        v.snapshot({"at": 3000, "channel": CHANNEL, "speakers": [ME]}, 1000000)
 
 
 def test_failed_merge_does_not_pin_speech_forever(store):
-    v = Voice(store)
-    v.consent(CHANNEL, True, 0)
+    v = Voice(store.cfg.replay_seconds)
     state(v, 10000, ME)
     state(v, 11400)
     v.expire(12000, recording=True)

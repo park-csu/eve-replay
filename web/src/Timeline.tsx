@@ -30,7 +30,6 @@ import {
   type Jump,
   type Loop,
   type Speech,
-  utcAt,
 } from './model'
 import { Graph, type Axis } from './Graph'
 import { Lane } from './Lane'
@@ -288,10 +287,10 @@ export function Timeline({
         {fight.replay !== null && (
           <button className="replay-button" onClick={() => jump(0)} title="Replay 처음부터 보기">
             <RotateCcw size={13} />
-            Replay {+(fight.replay / 1000).toFixed(2)}s
+            Replay {Math.round(fight.replay / 1000)}s
           </button>
         )}
-        <time className="utc">{new Date(utcAt(fight, time)).toISOString().slice(11, 19)} UTC</time>
+        <time className="utc">{new Date(fight.start + time).toISOString().slice(11, 19)} UTC</time>
         <span className="window-label">이동 평균</span>
         <Choice
           value={String(seconds)}

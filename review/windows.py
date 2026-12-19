@@ -3,7 +3,6 @@
 import argparse
 import asyncio
 import contextlib
-import hashlib
 import json
 import logging
 import os
@@ -42,24 +41,8 @@ def control_dir():
 
 def install_obs(source, directory):
     target = directory / PLUGIN
-    dll = target / f"{PLUGIN}.dll"
-    marker = target / ".eve-replay"
-    old = target / "bin/64bit" / dll.name
-    if target.is_symlink() or target.is_junction() or old.exists():
-        raise RuntimeError(f"기존 OBS 플러그인 경로를 확인하세요. {target}")
-    if dll.exists() and (
-        not marker.is_file()
-        or marker.read_text(encoding="ascii") != hashlib.sha256(dll.read_bytes()).hexdigest()
-    ):
-        raise RuntimeError(f"기존 플러그인을 덮어쓸 수 없습니다. {dll}")
-    for directory in (target / "data", target / "data/locale"):
-        if directory.is_symlink() or directory.is_junction():
-            raise RuntimeError(f"플러그인 데이터 경로가 링크입니다. {directory}")
-    module = (source / dll.name).read_bytes()
-    locale = (source / "data/locale/en-US.ini").read_bytes()
-    atomic(dll, module)
-    atomic(marker, hashlib.sha256(module).hexdigest())
-    atomic(target / "data/locale/en-US.ini", locale)
+    for name in (f"{PLUGIN}.dll", "data/locale/en-US.ini"):
+        atomic(target / name, (source / name).read_bytes())
     print(f"OBS plugin installed in {target}")
 
 
@@ -77,9 +60,6 @@ def deploy_obs():
     if override := os.environ.get("EVE_OBS_PLUGINS"):
         directory = Path(override)
     else:
-        old = Path(os.environ["ProgramFiles"]) / "obs-studio/obs-plugins/64bit" / f"{PLUGIN}.dll"
-        if old.exists():
-            raise RuntimeError(f"OBS에서 중복 로드되지 않도록 기존 DLL을 먼저 백업하세요. {old}")
         directory = Path(os.environ["ProgramData"]) / "obs-studio/plugins"
     try:
         install_obs(source, directory)
@@ -90,20 +70,15 @@ def deploy_obs():
         ) from err
 
 
-def startup(command_line, previous):
+def startup(command_line):
     import winreg
 
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
-        try:
-            current, _ = winreg.QueryValueEx(key, RUN_NAME)
-        except FileNotFoundError:
-            current = None
-        if current and current != previous and current != command_line:
-            raise RuntimeError(f"기존 시작 프로그램과 충돌합니다. {RUN_NAME}")
         if command_line:
             winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_SZ, command_line)
-        elif current:
-            winreg.DeleteValue(key, RUN_NAME)
+        else:
+            with contextlib.suppress(FileNotFoundError):
+                winreg.DeleteValue(key, RUN_NAME)
 
 
 def launch_args():
@@ -117,7 +92,6 @@ def load_settings(install=False):
     for key, value in settings.get("environment", {}).items():
         if key in ENVIRONMENT and (not install or key not in os.environ):
             os.environ[key] = value
-    return settings
 
 
 @contextlib.contextmanager
@@ -175,10 +149,8 @@ def background():
                 await asyncio.sleep(0.4)
 
         try:
-            settings = load_settings()
-            asyncio.run(
-                serve(Dashboard(Config.load()), settings.get("tailscale", False), wait_for_stop)
-            )
+            load_settings()
+            asyncio.run(serve(Dashboard(Config.load()), wait_for_stop))
         except Exception:
             logging.exception("Dashboard stopped")
             raise
@@ -240,7 +212,6 @@ def main():
     parser.add_argument("--with-obs", action="store_true")
     parser.add_argument("--no-legcord", action="store_true")
     parser.add_argument("--no-autostart", action="store_true")
-    parser.add_argument("--tailscale", action="store_true")
     parser.add_argument("--open", action="store_true", help="Open the local dashboard in a browser")
     args = parser.parse_args()
     if args.action == "obs":
@@ -249,12 +220,11 @@ def main():
         return stop()
     base = control_dir()
     base.mkdir(parents=True, exist_ok=True)
-    settings = load_settings(install=args.action == "install")
+    load_settings(install=args.action == "install")
     cfg = Config.load()
     if args.action == "remove":
         stop()
-        if settings.get("startup"):
-            startup(None, settings["startup"])
+        startup(None)
         if not args.no_legcord:
             configure_plugin(cfg, legcord_root(Path.home()), remove=True)
         (base / "windows.json").unlink(missing_ok=True)
@@ -270,18 +240,15 @@ def main():
     cfg.state.mkdir(parents=True, exist_ok=True)
     if args.with_obs:
         if not args.no_legcord:
-            plugin_settings(cfg, legcord_root(Path.home()))
+            plugin_settings(legcord_root(Path.home()))
         deploy_obs()
     if not args.no_legcord:
         configure_plugin(cfg, legcord_root(Path.home()))
     autostart = None if args.no_autostart else subprocess.list2cmdline(launch_args())
     stop()
-    if autostart or settings.get("startup"):
-        startup(autostart, settings.get("startup"))
+    startup(autostart)
     settings = {
         "environment": {key: os.environ[key] for key in ENVIRONMENT if key in os.environ},
-        "startup": autostart,
-        "tailscale": args.tailscale,
     }
     atomic(base / "windows.json", json.dumps(settings, ensure_ascii=False, indent=2))
     start(cfg, args.open)

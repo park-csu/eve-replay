@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { filterEvents, frameStep, groupTracks, speakerColor, stamp, utcAt } from '../src/model.ts'
+import { filterEvents, frameStep, groupTracks, speakerColor, stamp } from '../src/model.ts'
 
 test('same tick preserves every logged row', () => {
   const rows = Array.from({ length: 5 }, (_, id) => ({ ms: 1000, kind: 'dealt', target: 'Pilot', id }))
@@ -14,7 +14,6 @@ test('one-frame offsets stay on the FPS grid', () => {
   assert.equal(frameStep(ms, -1, 30), 59967)
   assert.equal(stamp(ms, true), '01:00.000')
   assert.equal(stamp(3600021, true), '01:00:00.021')
-  assert.equal(utcAt({ start: 0, gaps: [[3000, 9000]] }, 4000), 10000)
 })
 test('stable speaker colors and simultaneous tracks by ID', () => {
   const list = groupTracks([

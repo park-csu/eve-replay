@@ -1,15 +1,13 @@
-import asyncio
 import contextlib
 import io
 import json
 import os
 import sys
-import uuid
 from unittest.mock import Mock
 
 import pytest
 
-from review import access, config, windows
+from review import config, windows
 from review.config import Config
 from review.index import Indexer
 from review.storage import Storage, log_stamp
@@ -122,7 +120,7 @@ def test_windows_log_id_fits_sqlite():
     assert log_stamp(large) == (100, 200, 999)
 
 
-def test_obs_deployment_does_not_overwrite_foreign_plugin(tmp_path):
+def test_obs_reinstall_replaces_existing_dll(tmp_path):
     source = tmp_path / "프로그 램"
     parent = tmp_path / "plugins"
     dll = "obs-fightrecorder.dll"
@@ -137,9 +135,8 @@ def test_obs_deployment_does_not_overwrite_foreign_plugin(tmp_path):
     windows.install_obs(source, parent)
     assert (target / dll).read_bytes() == b"updated DLL"
     (target / dll).write_bytes(b"other DLL")
-    with pytest.raises(RuntimeError):
-        windows.install_obs(source, parent)
-    assert (target / dll).read_bytes() == b"other DLL"
+    windows.install_obs(source, parent)
+    assert (target / dll).read_bytes() == b"updated DLL"
 
 
 def test_windows_install_and_rollback(windows_home, monkeypatch):
@@ -175,10 +172,11 @@ def test_windows_install_and_rollback(windows_home, monkeypatch):
     assert "127.0.0.1:18794/bridge" in renderer.read_text(encoding="utf-8")
     assert json.loads(settings.read_bytes())["pluginStates"]["eve-replay"]
     saved = home / "Local/eve-replay/windows.json"
-    assert not json.loads(saved.read_bytes())["tailscale"]
+    assert json.loads(saved.read_bytes())["environment"]["EVE_PORT"] == "18794"
     monkeypatch.delenv("EVE_PORT")
     monkeypatch.setattr(sys, "argv", ["windows", "remove"])
     windows.main()
+    windows.startup.assert_called_with(None)
     assert os.environ["EVE_PORT"] == "18794"
     assert not saved.exists() and not renderer.exists()
     assert json.loads(settings.read_bytes()) == original
@@ -191,35 +189,6 @@ def test_exclusive_dashboard_handle(windows_home):
         assert first and not second
     with windows.dashboard_lock() as third:
         assert third
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="Win32 local named pipe")
-async def test_local_api_named_pipe(cfg, monkeypatch):
-    name = rf"\\.\pipe\eve-replay-test-{uuid.uuid4()}"
-    monkeypatch.setattr(access, "PIPE", name)
-    seen = []
-
-    class Server(asyncio.Protocol):
-        def connection_made(self, transport):
-            self.transport = transport
-
-        def data_received(self, data):
-            seen.append(data)
-            self.transport.write(
-                b'HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{"ok":true}'
-            )
-            self.transport.close()
-
-    loop = asyncio.get_running_loop()
-    servers = await loop.start_serving_pipe(Server, name)
-    client = access.Access(cfg)
-    try:
-        assert await client.api("status", peers="false") == {"ok": True}
-        assert b"GET /localapi/v0/status?peers=false " in seen[0]
-    finally:
-        await client.close()
-        for server in servers:
-            server.close()
 
 
 def test_failed_browser_launch_does_not_restart_service(cfg, monkeypatch):

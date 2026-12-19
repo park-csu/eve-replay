@@ -1,5 +1,3 @@
-"""One local SQLite catalog. Only speech intersecting a published fight reaches disk."""
-
 import os
 import sqlite3
 from collections import Counter
@@ -8,23 +6,18 @@ from dataclasses import astuple, fields
 from pathlib import Path
 
 from .combat import Event, read_events
-from .sync import Timeline
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS fights (
   id INTEGER PRIMARY KEY, filename TEXT NOT NULL UNIQUE, media_key TEXT NOT NULL,
-  main_key TEXT, duration INTEGER NOT NULL, replay INTEGER, verified INTEGER,
+  main_key TEXT, duration INTEGER NOT NULL, replay INTEGER,
   fps REAL, width INTEGER, height INTEGER, tracks INTEGER, codec TEXT,
-  start INTEGER NOT NULL, end INTEGER NOT NULL, method TEXT, trigger INTEGER, wait INTEGER,
+  start INTEGER NOT NULL, end INTEGER NOT NULL, method TEXT, trigger INTEGER,
   favorite INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '',
   offset INTEGER NOT NULL DEFAULT 0, available INTEGER NOT NULL DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS fight_time ON fights(start,end);
-CREATE TABLE IF NOT EXISTS clock_gaps (lo INTEGER PRIMARY KEY, hi INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS fight_gaps (
-  fight INTEGER REFERENCES fights(id), lo INTEGER, hi INTEGER, PRIMARY KEY(fight,lo)
-);
 CREATE TABLE IF NOT EXISTS logs (
   id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, size INTEGER, modified INTEGER, inode INTEGER
 );
@@ -45,9 +38,6 @@ CREATE TABLE IF NOT EXISTS summaries (
 );
 CREATE TABLE IF NOT EXISTS people (
   fight INTEGER REFERENCES fights(id), name TEXT, listener INTEGER, PRIMARY KEY(fight,name)
-);
-CREATE TABLE IF NOT EXISTS consent (
-  channel TEXT PRIMARY KEY, since INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS speech (
   id INTEGER PRIMARY KEY, fight INTEGER REFERENCES fights(id),
@@ -95,13 +85,16 @@ class Storage:
     def library(self):
         with self.session() as db:
             rows = db.execute("""
-            SELECT f.*,s.dealt,s.taken,s.event_count,s.first_ms,s.last_ms,s.system,
+            SELECT f.id,f.filename,f.media_key,f.duration,f.replay,f.fps,f.width,f.height,
+            f.tracks,f.codec,f.start,f.end,f.method,f.trigger,f.favorite,f.note,f.offset,
+            s.dealt,s.taken,s.event_count,s.first_ms,s.last_ms,s.system,
             (SELECT COUNT(*) FROM speech WHERE fight=f.id) AS speech_count,
             (SELECT COUNT(*) FROM bookmarks WHERE fight=f.id) AS bookmark_count
             FROM fights f JOIN summaries s ON f.id=s.fight WHERE available=1 ORDER BY start DESC""")
             results = []
             for row in rows:
-                item = public_fight(db, row)
+                item = dict(row)
+                item["favorite"] = bool(row["favorite"])
                 item["pilots"] = []
                 item["characters"] = []
                 for p in db.execute(
@@ -170,37 +163,32 @@ class Storage:
 
     def save_speech(self, fid, segments):
         with self.session() as db:
-            # Consent can be revoked after the event loop hands a batch to
-            # this worker. Serialize the final policy check with the writes.
-            db.execute("BEGIN IMMEDIATE")
-            allowed = dict(db.execute("SELECT channel,since FROM consent"))
             fight = fetch(db, fid)
-            axis = axis_for(db, fight)
             count = 0
             for segment in segments:
-                since = allowed.get(segment.channel)
-                if since is None or segment.start < since:
+                start = max(segment.start, fight["start"])
+                end = min(segment.end, fight["end"])
+                if start >= end:
                     continue
-                for left, right in axis.spans(segment.start, segment.end):
-                    cursor = db.execute(
-                        """INSERT INTO speech(
-                        fight,user_id,nickname,channel,self,start_ms,end_ms,start_utc,end_utc
-                        ) VALUES(?,?,?,?,?,?,?,?,?)
-                        ON CONFLICT(fight,user_id,channel,start_ms) DO UPDATE SET
-                        end_ms=excluded.end_ms,end_utc=excluded.end_utc WHERE end_ms<excluded.end_ms""",
-                        (
-                            fid,
-                            segment.user,
-                            segment.name,
-                            segment.channel,
-                            segment.me,
-                            left,
-                            right,
-                            axis.absolute(left),
-                            axis.absolute(right - 1) + 1,
-                        ),
-                    )
-                    count += cursor.rowcount
+                cursor = db.execute(
+                    """INSERT INTO speech(
+                    fight,user_id,nickname,channel,self,start_ms,end_ms,start_utc,end_utc
+                    ) VALUES(?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(fight,user_id,channel,start_ms) DO UPDATE SET
+                    end_ms=excluded.end_ms,end_utc=excluded.end_utc WHERE end_ms<excluded.end_ms""",
+                    (
+                        fid,
+                        segment.user,
+                        segment.name,
+                        segment.channel,
+                        segment.me,
+                        start - fight["start"],
+                        end - fight["start"],
+                        start,
+                        end,
+                    ),
+                )
+                count += cursor.rowcount
             return count
 
 
@@ -212,13 +200,7 @@ def fetch(db, fid):
 
 
 def select_media_version(db, filename, key):
-    """Keep each file's annotations on its own row across OBS profile switches.
-
-    The original catalog has a unique filename. A slash cannot occur in a
-    basename, so inactive versions can be parked under their media key without
-    rewriting the database or moving any files. Reactivate the matching row
-    before the caller upserts the current version, all in the same transaction.
-    """
+    """Prefix inactive filenames with the media key so each version keeps its annotations."""
     db.execute(
         """UPDATE fights SET filename=media_key || '/' || filename, available=0
            WHERE filename=? AND media_key<>?""",
@@ -230,43 +212,16 @@ def select_media_version(db, filename, key):
     )
 
 
-def public_fight(db, row):
-    item = dict(row)
-    item.pop("main_key")
-    item.pop("available")
-    item["gaps"] = axis_for(db, row).gaps
-    item["favorite"] = bool(item["favorite"])
-    item["verified"] = bool(item["verified"])
-    return item
-
-
-def axis_for(db, row):
-    gaps = tuple(
-        tuple(r)
-        for r in db.execute("SELECT lo,hi FROM fight_gaps WHERE fight=? ORDER BY lo", (row["id"],))
-    )
-    return Timeline(row["start"], row["end"], gaps)
-
-
 def events(db, fight):
-    axis = axis_for(db, fight)
-    offset = fight["offset"]
+    start = fight["start"] - fight["offset"]
+    end = fight["end"] - fight["offset"]
     rows = db.execute(
-        """SELECT * FROM events WHERE utc>=? AND utc<?
-           AND NOT EXISTS (SELECT 1 FROM inactive_logs i WHERE i.log=events.log)
-           ORDER BY utc,id""",
-        (axis.start - offset, axis.end - offset),
+        f"""SELECT id,{EVENT_COLS},utc-? AS ms FROM events WHERE utc>=? AND utc<?
+            AND NOT EXISTS (SELECT 1 FROM inactive_logs i WHERE i.log=events.log)
+            ORDER BY utc,id""",
+        (start, start, end),
     )
-    result = []
-    for row in rows:
-        entry = dict(row)
-        ms = axis.relative(entry["utc"] + offset)
-        if ms is None:
-            continue
-        entry.pop("log")
-        entry["ms"] = ms
-        result.append(entry)
-    return result
+    return [dict(row) for row in rows]
 
 
 def summarize(db, fight):

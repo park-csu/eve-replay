@@ -7,7 +7,7 @@ from review import media
 from review.combat import parse_line
 from review.index import Indexer
 from review.storage import index_logs
-from review.voice import Segment, Voice
+from review.voice import Segment
 
 STAMP = round(dt.datetime(2026, 12, 13, 18, 30, 15, tzinfo=dt.UTC).timestamp() * 1000)
 PREFIX = "[ 2026.12.13 18:30:15 ] (combat) "
@@ -96,9 +96,9 @@ def test_one_row_per_drone_incremental_log_and_offset(store):
     with store.session() as db:
         assert index_logs(db, store.cfg.logs) == 1
     assert store.library()[0]["dealt"] == 84
-    store.update(1, {"offset": 1100})
-    assert store.detail(1)["events"][0]["ms"] == 2100
-    store.update(1, {"offset": -1200})
+    store.update(1, {"offset": 1000})
+    assert store.detail(1)["events"][0]["ms"] == 2000
+    store.update(1, {"offset": -2000})
     assert not store.detail(1)["events"]
     assert store.library()[0]["taken"] == 0
 
@@ -153,7 +153,7 @@ def test_background_discovery_only_published_files(store, monkeypatch):
 
     def inspect(path, source):
         calls.append(path.name)
-        return media.Media(72000, 15000, True, 30, 1920, 1200, 2, "h264")
+        return media.Media(72000, 15000, 30, 1920, 1200, 2, "h264")
 
     monkeypatch.setattr(media, "inspect", inspect)
     monkeypatch.setattr(media, "render", render)
@@ -167,7 +167,7 @@ def test_background_discovery_only_published_files(store, monkeypatch):
     assert main.read_bytes() == b"recording" and final.read_bytes() == b"finished"
     main.unlink()
     assert not idx.scan(force=True)[0]
-    assert store.library()[0]["verified"] and store.library()[0]["replay"] == 15000
+    assert store.library()[0]["replay"] == 15000
 
 
 def test_replacing_same_name_does_not_transfer_private_history(store, monkeypatch, tmp_path):
@@ -176,13 +176,12 @@ def test_replacing_same_name_does_not_transfer_private_history(store, monkeypatc
     video.write_bytes(b"first")
     os.utime(video, (1070000000, 1070000000))
     monkeypatch.setattr(
-        media, "inspect", lambda *_: media.Media(30000, None, False, 30, 640, 360, 1, "h264")
+        media, "inspect", lambda *_: media.Media(30000, None, 30, 640, 360, 1, "h264")
     )
     monkeypatch.setattr(media, "render", lambda *_: None)
     [(fid, timeline)], _ = idx.scan()
     store.update(fid, {"favorite": True, "note": "private", "offset": 1000})
     store.bookmark(fid, None, {"note": "first", "ms": 4000})
-    Voice(store).consent("123456", True, timeline.start)
     store.save_speech(
         fid, [Segment("12345", "Me", "123456", True, timeline.start + 500, timeline.end)]
     )

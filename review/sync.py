@@ -1,5 +1,3 @@
-"""OBS local timestamps, UTC wall-clock discontinuities and the media time axis."""
-
 import os
 import re
 import subprocess
@@ -35,7 +33,6 @@ class Recording:
 
 
 def parse_obs(path: Path) -> tuple[dict[str, Recording], bool]:
-    """Only recording metadata. In particular, no WebSocket config or OBS scene secrets."""
     captures = {}
     day = date.fromisoformat(path.name[:10])
     current = None
@@ -129,52 +126,9 @@ def is_obs(path):
 class Timeline:
     start: int
     end: int
-    gaps: tuple[tuple[int, int], ...] = ()
-
-    @classmethod
-    def ending(cls, end, duration, gaps=()):
-        """Backtrack *media* duration. Suspend gaps have wall time but no video."""
-        start = end - duration
-        used = []
-        for lo, hi in sorted(gaps, reverse=True):
-            if start <= hi <= end and hi > lo:
-                start -= hi - lo
-                used.append((lo, hi))
-        return cls(start, end, tuple(reversed(used)))
-
-    def relative(self, utc):
-        passed = 0
-        for lo, hi in self.gaps:
-            if lo <= utc < hi:
-                return None
-            if hi <= utc:
-                passed += hi - lo
-        return utc - self.start - passed
-
-    def absolute(self, ms):
-        result = self.start + ms
-        for lo, hi in self.gaps:
-            if result >= lo:
-                result += hi - lo
-        return result
-
-    def spans(self, start, end):
-        left = max(start, self.start)
-        right = min(end, self.end)
-        delta = self.start
-        for lo, hi in self.gaps:
-            if left < min(lo, right):
-                yield (left - delta, min(lo, right) - delta)
-            left = max(left, hi)
-            delta += hi - lo
-        if left < right:
-            yield left - delta, right - delta
 
 
-def align(name, duration, prefix, logged, main_mtime, fight_mtime, gaps=()):
-    """The encoder may start many seconds after Recording Start. The muxer
-    closes late as well. Prefer the stop request and work backwards from PTS.
-    """
+def align(name, duration, replay, logged, main_mtime, fight_mtime):
     trigger = logged.start if logged else local_stamp(name)
     if logged and logged.stop:
         end, method = logged.stop, "obs-stop"
@@ -183,11 +137,7 @@ def align(name, duration, prefix, logged, main_mtime, fight_mtime, gaps=()):
     elif main_mtime and (not trigger or abs(main_mtime - trigger - duration) < 120_000):
         end, method = main_mtime, "main-mtime"
     elif trigger:
-        end, method = trigger + duration - (prefix or 0), "filename"
+        end, method = trigger + duration - (replay or 0), "filename"
     else:
         end, method = fight_mtime, "fight-mtime"
-    axis = Timeline.ending(end, duration, gaps)
-    wait = None
-    if trigger and prefix is not None:
-        wait = axis.absolute(prefix) - trigger
-    return axis, method, trigger, wait
+    return Timeline(end - duration, end), method, trigger

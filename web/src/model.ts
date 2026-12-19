@@ -4,7 +4,6 @@ export interface Fight {
   media_key: string
   duration: number
   replay: number | null
-  verified: boolean
   fps: number
   width: number
   height: number
@@ -14,7 +13,6 @@ export interface Fight {
   end: number
   method: string
   trigger: number | null
-  wait: number | null
   favorite: boolean
   note: string
   offset: number
@@ -26,7 +24,6 @@ export interface Fight {
   system: string | null
   speech_count: number
   bookmark_count: number
-  gaps: [number, number][]
   pilots: string[]
   characters: string[]
 }
@@ -75,18 +72,12 @@ export interface Status {
     ready: boolean
     error: string | null
     channel: string | null
-    allowed: string[]
     count: number
-    event_count: number
   }
   revision: number
   recording: boolean
   activity: string | null
   errors: string[]
-  tail: string | null
-  tail_error: string | null
-  scan: number | null
-  clock_notice: boolean
 }
 export type Loop = [number | null, number | null]
 export type Jump = (ms: number) => void
@@ -111,11 +102,6 @@ export function local(utc: number) {
     date: [d.getUTCFullYear(), pad(d.getUTCMonth() + 1), pad(d.getUTCDate())].join('.'),
     time: [pad(d.getUTCHours()), pad(d.getUTCMinutes()), pad(d.getUTCSeconds())].join(':'),
   }
-}
-export function utcAt(fight: Fight, ms: number) {
-  let utc = fight.start + ms
-  for (const [lo, hi] of fight.gaps) if (utc >= lo) utc += hi - lo
-  return utc
 }
 export function upperBound<T>(rows: T[], ms: number, at: (row: T) => number) {
   let lo = 0,
@@ -170,8 +156,8 @@ export function releaseMedia(element: HTMLMediaElement) {
 export async function api<T>(endpoint: string, method = 'GET', payload?: unknown): Promise<T> {
   const r = await fetch('/api/' + endpoint, {
     method,
-    headers: { 'X-Eve-Replay': '1', 'Content-Type': 'application/json' },
-    body: payload === undefined ? undefined : JSON.stringify(payload),
+    headers: payload === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
   })
   if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || '요청 실패 (' + r.status + ')')
   return r.json()

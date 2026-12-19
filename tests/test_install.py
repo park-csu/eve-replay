@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 from unittest.mock import Mock
@@ -20,7 +21,7 @@ from review.config import ROOT, Config, legcord_root
 def test_component_install(tmp_path, monkeypatch, options, home_var):
     obs = tmp_path / "OBS config"
     monkeypatch.setattr(os, "environ", {"HOME": str(tmp_path), home_var: str(obs)})
-    monkeypatch.setattr(sys, "argv", ["install", "--local-only", *options])
+    monkeypatch.setattr(sys, "argv", ["install", *options])
     monkeypatch.setattr(installer, "systemctl", Mock())
     monkeypatch.setattr(installer.os, "umask", Mock())
     run = Mock()
@@ -33,7 +34,8 @@ def test_component_install(tmp_path, monkeypatch, options, home_var):
     installer.main()
 
     unit = (tmp_path / ".config/systemd/user" / installer.UNIT).read_text()
-    assert f"EVE_OBS_HOME={obs}" in unit and "--tailscale" not in unit
+    assert f"EVE_OBS_HOME={obs}" in unit
+    assert f"ExecStart={installer.quote(ROOT / '.venv/bin/python')} -m review\n" in unit
     assert Config.load().obs_logs == obs / "logs"
     renderer = legcord / "plugins/eve-replay/renderer.js"
     assert renderer.is_file() == ("--no-legcord" not in options)
@@ -45,3 +47,22 @@ def test_component_install(tmp_path, monkeypatch, options, home_var):
         )
     else:
         run.assert_not_called()
+
+
+def test_plugin_reinstall_and_remove(cfg, tmp_path):
+    root = tmp_path / "legcord"
+    prefs = root / "storage/settings.json"
+    prefs.parent.mkdir(parents=True)
+    prefs.write_text(json.dumps({"pluginStates": {"other": True}, "mods": []}))
+    renderer = root / "plugins/eve-replay/renderer.js"
+    renderer.parent.mkdir(parents=True)
+    renderer.write_text("old plugin")
+    installer.configure_plugin(cfg, root)
+    assert f"127.0.0.1:{cfg.port}/bridge" in renderer.read_text(encoding="utf-8")
+    assert json.loads(prefs.read_bytes())["pluginStates"]["eve-replay"] is True
+    installer.configure_plugin(cfg, root, remove=True)
+    assert not renderer.exists()
+    assert json.loads(prefs.read_bytes()) == {
+        "pluginStates": {"other": True, "eve-replay": False},
+        "mods": [],
+    }

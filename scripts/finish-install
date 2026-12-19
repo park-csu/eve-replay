@@ -11,7 +11,7 @@ for _ in range(20):
         with urllib.request.urlopen(url,timeout=1) as response:
             s=json.load(response)
             if "plugin" in s and "revision" in s:
-                print(s.get("tail") or "로컬 서비스 실행 중")
+                print("로컬 서비스 실행 중")
                 break
     except (OSError,ValueError):
         pass

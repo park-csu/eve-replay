@@ -136,7 +136,8 @@ def application(stage):
                 )
             else:
                 shutil.copyfile(source, target)
-    shutil.copyfile(ROOT / "README.md", stage / "README.md")
+    for name in ("README.md", "README.ko.md"):
+        shutil.copyfile(ROOT / name, stage / name)
     run("npm", "--prefix", "web", "ci", "--no-audit", "--no-fund")
     run("npm", "--prefix", "web", "run", "build", "--", "--outDir", stage / "web/dist")
     (stage / "licenses").mkdir()

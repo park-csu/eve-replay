@@ -1,6 +1,6 @@
 # OBS Fight Recorder
 
-Windows and Linux port based on [Jesse Swale's obs-fightrecorder 0.5.0](https://github.com/JesseSwale/obs-fightrecorder/tree/0.5.0) (original history tagged `obs/0.5.0`). For the full EVE Replay install including Legcord and the dashboard, see [README.md](../README.md#설치와-시작). Run the build commands below from `obs/`.
+Windows and Linux port based on [Jesse Swale's obs-fightrecorder 0.5.0](https://github.com/JesseSwale/obs-fightrecorder/tree/0.5.0) (original history tagged `obs/0.5.0`). For the full EVE Replay install including Legcord and the dashboard, see [README.md](../README.md#quick-start). Run the build commands below from `obs/`.
 
 ## Recording and merging
 

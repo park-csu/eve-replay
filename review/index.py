@@ -120,15 +120,13 @@ class Indexer:
                         break
                     self.working = name
                     info = media.inspect(path, main)
-                    gaps = [tuple(r) for r in db.execute("SELECT lo,hi FROM clock_gaps")]
-                    timeline, method, trigger, wait = align(
+                    timeline, method, trigger = align(
                         main_name,
                         info.duration,
                         info.replay,
                         logged,
                         main.stat().st_mtime_ns // 1000000 if main_key else None,
                         path.stat().st_mtime_ns // 1000000,
-                        gaps,
                     )
                     if self.obs.read()[1]:
                         self.recording = True
@@ -138,14 +136,14 @@ class Indexer:
                         select_media_version(db, name, key)
                         fid = db.execute(
                             """INSERT INTO fights (
-                            filename,media_key,main_key,duration,replay,verified,fps,width,height,
-                            tracks,codec,start,end,method,trigger,wait) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                            filename,media_key,main_key,duration,replay,fps,width,height,
+                            tracks,codec,start,end,method,trigger) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                             ON CONFLICT(filename) DO UPDATE SET
                             media_key=excluded.media_key,main_key=excluded.main_key,duration=excluded.duration,
-                            replay=excluded.replay,verified=excluded.verified,fps=excluded.fps,
+                            replay=excluded.replay,fps=excluded.fps,
                             width=excluded.width,height=excluded.height,tracks=excluded.tracks,
                             codec=excluded.codec,start=excluded.start,end=excluded.end,method=excluded.method,
-                            trigger=excluded.trigger,wait=excluded.wait,available=1 RETURNING id""",
+                            trigger=excluded.trigger,available=1 RETURNING id""",
                             (
                                 name,
                                 key,
@@ -155,14 +153,8 @@ class Indexer:
                                 timeline.end,
                                 method,
                                 trigger,
-                                wait,
                             ),
                         ).fetchone()[0]
-                        db.execute("DELETE FROM fight_gaps WHERE fight=?", (fid,))
-                        db.executemany(
-                            "INSERT INTO fight_gaps VALUES (?,?,?)",
-                            ((fid, lo, hi) for lo, hi in timeline.gaps),
-                        )
                         summarize(db, fetch(db, fid))
                     self.errors.pop(name, None)
                     self.retry.pop(name, None)

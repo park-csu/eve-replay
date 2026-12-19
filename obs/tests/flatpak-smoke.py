@@ -10,6 +10,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from concat import check_packets
+
 PROJECT = Path(__file__).resolve().parents[1]
 NAME = "obs-fightrecorder"
 APP = "com.obsproject.Studio"
@@ -37,11 +39,18 @@ def configure(root, args):
     shutil.copytree(PROJECT / "data", plugin / "data")
     (root / "captures").mkdir()
     write(root / "logs/old.txt", "(combat) historical event\n")
-    write(obs / "plugin_config" / NAME / f"{NAME}.json", json.dumps({
-        "fightrecorder_logs_dir": str(root / "logs"),
-        "fightrecorder_grace_period": args.grace,
-    }))
-    write(obs / "user.ini", """[General]
+    write(
+        obs / "plugin_config" / NAME / f"{NAME}.json",
+        json.dumps(
+            {
+                "fightrecorder_logs_dir": str(root / "logs"),
+                "fightrecorder_grace_period": args.grace,
+            }
+        ),
+    )
+    write(
+        obs / "user.ini",
+        """[General]
 FirstRun=true
 ConfirmOnExit=false
 [Basic]
@@ -51,8 +60,11 @@ SceneCollection=Test
 SceneCollectionFile=Test.json
 [BasicWindow]
 SysTrayEnabled=false
-""")
-    write(obs / "basic/profiles/Demo/basic.ini", f"""[General]
+""",
+    )
+    write(
+        obs / "basic/profiles/Demo/basic.ini",
+        f"""[General]
 Name=Demo
 [Output]
 Mode=Simple
@@ -72,26 +84,35 @@ BaseCY=360
 OutputCX=640
 OutputCY=360
 FPSCommon=30
-""")
-    write(obs / "basic/scenes/Test.json", json.dumps({
-        "name": "Test", "current_scene": "Scene", "current_program_scene": "Scene",
-        "sources": [
-            {"name": "Color", "id": "color_source", "versioned_id": "color_source_v3",
-             "settings": {"width": 640, "height": 360, "color": 4288707327}},
-            {"name": "Scene", "id": "scene",
-             "settings": {"id_counter": 1, "items": [{"name": "Color", "visible": True, "id": 1}]}},
-        ],
-        "scene_order": [{"name": "Scene"}],
-    }))
-
-
-def video_packets(path):
-    result = subprocess.check_output([
-        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_packets",
-        "-show_entries", "packet=pts_time,data_hash", "-show_data_hash", "sha256",
-        "-of", "json", str(path),
-    ])
-    return json.loads(result)["packets"]
+""",
+    )
+    write(
+        obs / "basic/scenes/Test.json",
+        json.dumps(
+            {
+                "name": "Test",
+                "current_scene": "Scene",
+                "current_program_scene": "Scene",
+                "sources": [
+                    {
+                        "name": "Color",
+                        "id": "color_source",
+                        "versioned_id": "color_source_v3",
+                        "settings": {"width": 640, "height": 360, "color": 4288707327},
+                    },
+                    {
+                        "name": "Scene",
+                        "id": "scene",
+                        "settings": {
+                            "id_counter": 1,
+                            "items": [{"name": "Color", "visible": True, "id": 1}],
+                        },
+                    },
+                ],
+                "scene_order": [{"name": "Scene"}],
+            }
+        ),
+    )
 
 
 def check(root, args, log):
@@ -113,34 +134,51 @@ def check(root, args, log):
     assert "warning: [obs-fightrecorder]" not in text
     assert text.count("==== Recording Start") == text.count("==== Recording Stop") == 1
     assert len(list(out.glob("*.mkv"))) == 3
-    replay, live, merged = [next(out.glob(pattern)) for pattern in ("Replay*.mkv", "20*.mkv", "Fight*.mkv")]
-    before, after, result = map(video_packets, (replay, live, merged))
-    cut = len(result) - len(after)
-    assert 0 < cut < len(before), "expected one shared keyframe"
-    # x264 can add encoder metadata to the first keyframe of the recording.
-    start = 1 if args.encoder == "x264" else 0
-    assert len(before) - cut > start
-    for index, frame in enumerate(before[cut + start:], start):
-        assert frame["data_hash"] == after[index]["data_hash"]
-    for i, frame in enumerate(before[:cut] + after):
-        assert frame["data_hash"] == result[i]["data_hash"], i
-        offset = float(before[cut]["pts_time"]) if i >= cut else 0
-        assert abs(float(result[i]["pts_time"]) - float(frame["pts_time"]) - offset) < 0.002
-    subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-i", str(merged),
-                    "-map", "0", "-f", "null", "-"], check=True)
-    print(f"Verified {len(result)} video packets and all tracks. Stop after {elapsed:.2f}s.")
+    replay, live, merged = [
+        next(out.glob(pattern)) for pattern in ("Replay*.mkv", "20*.mkv", "Fight*.mkv")
+    ]
+    frames = check_packets(replay, live, merged)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-xerror",
+            "-i",
+            str(merged),
+            "-map",
+            "0",
+            "-fps_mode",
+            "passthrough",
+            "-enc_time_base:v",
+            "demux",
+            "-f",
+            "null",
+            "-",
+        ],
+        check=True,
+    )
+    print(f"Verified {frames} video packets and all tracks. Stop after {elapsed:.2f}s.")
 
 
 def smoke(root, args):
     configure(root, args)
-    env = dict(os.environ, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
-               WLR_HEADLESS_OUTPUTS="1", TEST_ROOT=str(root))
+    env = dict(
+        os.environ,
+        WLR_BACKENDS="headless",
+        WLR_RENDERER="pixman",
+        WLR_HEADLESS_OUTPUTS="1",
+        TEST_ROOT=str(root),
+    )
     for key in ("SWAYSOCK", "WAYLAND_DISPLAY", "DISPLAY"):
         env.pop(key, None)
-    write(root / "sway.conf", """output * mode 1280x800
+    write(
+        root / "sway.conf",
+        """output * mode 1280x800
 xwayland disable
 exec echo "$WAYLAND_DISPLAY $SWAYSOCK" > "$TEST_ROOT/wayland"
-""")
+""",
+    )
     log = root / "obs.log"
     with subprocess.Popen(["sway", "-c", str(root / "sway.conf")], env=env) as sway:
         try:
@@ -150,23 +188,41 @@ exec echo "$WAYLAND_DISPLAY $SWAYSOCK" > "$TEST_ROOT/wayland"
             assert display != os.environ.get("WAYLAND_DISPLAY")
             assert socket != os.environ.get("SWAYSOCK")
             command = [
-                "flatpak", "run", "--unshare=network", "--nosocket=pulseaudio",
-                "--nofilesystem=host", "--nofilesystem=xdg-run/pipewire-0",
-                f"--filesystem={root}", "--command=sh", APP, "-c",
+                "flatpak",
+                "run",
+                "--unshare=network",
+                "--nosocket=pulseaudio",
+                "--nofilesystem=host",
+                "--nofilesystem=xdg-run/pipewire-0",
+                f"--filesystem={root}",
+                "--command=sh",
+                APP,
+                "-c",
                 'export XDG_CONFIG_HOME="$1/config" XDG_DATA_HOME="$1/data" '
                 'XDG_CACHE_HOME="$1/cache" XDG_STATE_HOME="$1/state" QT_QPA_PLATFORM=wayland; '
-                'exec /app/bin/obs --multi --disable-updater --verbose', "sh", str(root),
+                "exec /app/bin/obs --multi --disable-updater --verbose",
+                "sh",
+                str(root),
             ]
-            with log.open("w") as stream, subprocess.Popen(
-                command, env=dict(env, WAYLAND_DISPLAY=display), stdout=stream, stderr=subprocess.STDOUT
-            ) as obs:
+            with (
+                log.open("w") as stream,
+                subprocess.Popen(
+                    command,
+                    env=dict(env, WAYLAND_DISPLAY=display),
+                    stdout=stream,
+                    stderr=subprocess.STDOUT,
+                ) as obs,
+            ):
                 try:
                     check(root, args, log)
                 except Exception:
                     print(log.read_text()[-3500:])
                     raise
                 finally:
-                    subprocess.run(["swaymsg", "-s", socket, '[app_id="com.obsproject.Studio"] kill'], check=False)
+                    subprocess.run(
+                        ["swaymsg", "-s", socket, '[app_id="com.obsproject.Studio"] kill'],
+                        check=False,
+                    )
                     try:
                         obs.wait(12)
                     except subprocess.TimeoutExpired:
@@ -183,5 +239,7 @@ if __name__ == "__main__":
     options = parser.parse_args()
     if not 10 <= options.grace <= 99999:
         parser.error("grace must be between 10 and 99999 seconds")
-    with tempfile.TemporaryDirectory(prefix="fightrecorder-", dir=PROJECT / "build_flatpak") as folder:
+    with tempfile.TemporaryDirectory(
+        prefix="fightrecorder-", dir=PROJECT / "build_flatpak"
+    ) as folder:
         smoke(Path(folder), options)

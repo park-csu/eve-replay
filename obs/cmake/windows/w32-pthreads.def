@@ -1,0 +1,4 @@
+LIBRARY w32-pthreads.dll
+EXPORTS
+    pthread_create
+    pthread_join

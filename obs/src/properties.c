@@ -47,12 +47,8 @@ obs_properties_t *dummy_source_properties(void *data)
 	obs_property_t *output = obs_properties_add_path(
 		merge, "fightrecorder_concat_output_dir", "Output folder",
 		OBS_PATH_DIRECTORY, NULL, NULL);
-#ifdef __linux__
 	obs_property_set_long_description(
 		output, "Leave blank to use the OBS recording folder.");
-#else
-	UNUSED_PARAMETER(output);
-#endif
 	obs_property_t *cleanup = obs_properties_add_bool(
 		merge, "fightrecorder_delete_after_concat",
 		"Delete original files after merging");

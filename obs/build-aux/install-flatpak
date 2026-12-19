@@ -23,15 +23,19 @@ fi
 
 # Use a fresh CMake cache after a Flatpak update. A previous deployment may
 # still exist on disk with an incompatible OBS or Qt version.
+# Test executables resolve transitive shared-library dependencies inside the
+# Flatpak. Its libc version may differ from the host linker’s version.
 cmake --fresh -S "$root" -B "$build" -G Ninja \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON \
     "-DCMAKE_PREFIX_PATH=$prefix" -DCMAKE_SKIP_RPATH=ON \
-    "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath-link,$runtime/lib/$(uname -m)-linux-gnu"
+    "-DCMAKE_EXE_LINKER_FLAGS=-Wl,--allow-shlib-undefined,-rpath-link,$prefix/lib,-rpath-link,$runtime/lib/$(uname -m)-linux-gnu"
 cmake --build "$build" --parallel
 
 # Exercise the exact FFmpeg, Qt, and C++ runtime OBS will use.
-flatpak run --unshare=network --filesystem="$build:ro" \
+flatpak run --unshare=network --env=LD_BIND_NOW=1 --filesystem="$build:ro" \
     --command="$build/fightrecorder-tests" "$app"
+flatpak run --unshare=network --env=LD_BIND_NOW=1 --filesystem="$build:ro" \
+    --command="$build/fightrecorder-recording-test" "$app"
 
 if [[ ${1:-} == --build-only ]]; then
     exit 0

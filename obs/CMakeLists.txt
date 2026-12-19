@@ -1,64 +1,62 @@
-cmake_minimum_required(VERSION 3.16...3.26)
-
+cmake_minimum_required(VERSION 3.24...3.30)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/common/bootstrap.cmake" NO_POLICY_SCOPE)
 
 project(${_name} VERSION ${_version})
 
-option(ENABLE_QT "Use Qt functionality" OFF)
-
-# This plugin calls the frontend API on every platform.
 set(ENABLE_FRONTEND_API ON)
-
 include(compilerconfig)
 include(defaults)
 include(helpers)
+include(CTest)
 
-add_library(${CMAKE_PROJECT_NAME} MODULE)
+# The upstream recorder and libavformat packet copier are shared by both hosts.
+find_path(FFMPEG_INCLUDE_DIR libavformat/avformat.h REQUIRED)
+find_library(AVFORMAT_LIBRARY avformat REQUIRED)
+find_library(AVCODEC_LIBRARY avcodec REQUIRED)
+find_library(AVUTIL_LIBRARY avutil REQUIRED)
+add_library(fightrecorder-concat STATIC src/concat.c)
+set_target_properties(fightrecorder-concat PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(fightrecorder-concat PUBLIC src)
+target_include_directories(fightrecorder-concat SYSTEM PUBLIC "${FFMPEG_INCLUDE_DIR}")
+target_link_libraries(fightrecorder-concat PUBLIC "${AVFORMAT_LIBRARY}" "${AVCODEC_LIBRARY}" "${AVUTIL_LIBRARY}")
 
-target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/properties.c)
-
+add_library(${CMAKE_PROJECT_NAME} MODULE src/plugin-main.c src/properties.c)
 if(OS_LINUX)
+  find_package(libobs REQUIRED)
+  find_package(obs-frontend-api REQUIRED)
   find_package(Qt6 6.2 REQUIRED COMPONENTS Core)
-  add_library(fightrecorder-core STATIC src/linux/gamelogs.cpp src/linux/merge.cpp)
-  set_target_properties(fightrecorder-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
-  target_include_directories(fightrecorder-core PUBLIC src/linux)
-  target_link_libraries(fightrecorder-core PUBLIC Qt6::Core)
-  target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/linux/plugin.cpp)
-  target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE fightrecorder-core)
-
-  include(CTest)
+  add_library(fightrecorder-logs STATIC src/linux/gamelogs.cpp)
+  set_target_properties(fightrecorder-logs PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  target_include_directories(fightrecorder-logs PUBLIC src/linux)
+  target_link_libraries(fightrecorder-logs PUBLIC Qt6::Core)
+  set(platform_source src/linux/platform.cpp)
+  set(platform_libraries fightrecorder-logs)
   if(BUILD_TESTING)
     add_executable(fightrecorder-tests tests/linux.cpp)
-    target_link_libraries(fightrecorder-tests PRIVATE fightrecorder-core)
+    target_link_libraries(fightrecorder-tests PRIVATE fightrecorder-logs)
+    add_test(NAME fightrecorder-tests COMMAND fightrecorder-tests)
+  endif()
+elseif(OS_WINDOWS)
+  set(platform_source src/windows.c)
+  set(platform_libraries shell32 ole32 uuid user32)
+  if(BUILD_TESTING)
+    add_executable(fightrecorder-tests tests/windows.c src/windows.c)
+    target_include_directories(fightrecorder-tests PRIVATE src)
+    target_link_libraries(fightrecorder-tests PRIVATE OBS::libobs ${platform_libraries})
     add_test(NAME fightrecorder-tests COMMAND fightrecorder-tests)
   endif()
 else()
-  target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/plugin-main.c)
-  target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE
-    "${CMAKE_LIBRARY_PATH}/avformat.lib"
-    "${CMAKE_LIBRARY_PATH}/avutil.lib"
-    "${CMAKE_LIBRARY_PATH}/avcodec.lib")
+  message(FATAL_ERROR "Fight Recorder supports Linux and Windows")
 endif()
-
-find_package(libobs REQUIRED)
-target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE OBS::libobs)
-
-find_package(obs-frontend-api REQUIRED)
-target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE OBS::obs-frontend-api)
-
-if(ENABLE_QT)
-  find_package(Qt6 COMPONENTS Widgets Core)
-  target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE Qt6::Core Qt6::Widgets)
-  target_compile_options(
-    ${CMAKE_PROJECT_NAME} PRIVATE $<$<C_COMPILER_ID:Clang,AppleClang>:-Wno-quoted-include-in-framework-header
-                                  -Wno-comma>)
-  set_target_properties(
-    ${CMAKE_PROJECT_NAME}
-    PROPERTIES AUTOMOC ON
-               AUTOUIC ON
-               AUTORCC ON)
-endif()
-
-target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_INCLUDE_PATH})
-
+set(recorder_libraries fightrecorder-concat OBS::libobs OBS::obs-frontend-api ${platform_libraries})
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${platform_source})
+target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE ${recorder_libraries})
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})
+
+if(BUILD_TESTING)
+  add_executable(fightrecorder-recording-test tests/recording.c src/properties.c ${platform_source})
+  target_link_libraries(fightrecorder-recording-test PRIVATE plugin-support ${recorder_libraries})
+  add_test(NAME fightrecorder-recording-test COMMAND fightrecorder-recording-test)
+  add_executable(fightrecorder-concat-test tests/concatenate.c)
+  target_link_libraries(fightrecorder-concat-test PRIVATE fightrecorder-concat)
+endif()

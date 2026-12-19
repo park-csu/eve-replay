@@ -29,103 +29,12 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <libavutil/frame.h>
 
 #include "plugin-main.h"
+#include "properties.h"
 
 
 obs_source_t *fightrecorder_source = NULL;
 fightrecorder_data_t *fightrecorder = NULL;
 fightrecorder_rec_t *recording = NULL;
-
-obs_properties_t *dummy_source_properties(void *fightrecorder_data)
-{
-	struct fightrecorder_data *data = fightrecorder_data;
-
-	obs_properties_t *props = obs_properties_create();
-
-	obs_properties_set_flags(props, OBS_PROPERTIES_DEFER_UPDATE);
-
-	obs_properties_t *group_main = obs_properties_create();
-
-	obs_properties_add_bool(group_main, "fightrecorder_active", "Enable Fight Recorder");
-
-	obs_properties_add_path(group_main, "fightrecorder_logs_dir",
-				"Game Logs Dir", OBS_PATH_DIRECTORY,
-				NULL, NULL);
-
-	obs_properties_add_int(group_main, "fightrecorder_grace_period",
-			       "Combat grace period (seconds)", 10, 99999, 1);
-
-	obs_properties_add_bool(group_main, "fightrecorder_active", "Active");
-
-
-	obs_properties_t *group_concat = obs_properties_create();
-	
-	obs_property_t *concat_property = obs_properties_add_bool(
-		group_concat, "fightrecorder_concat",
-				"Enable Concatenation ");
-
-	obs_property_set_long_description(
-		concat_property,
-		"Concatenates (merges) the replay buffer and the recording file in a single output file when the fight is over.\nThe original files are not deleted.");
-
-	obs_property_t *delete_after_concat_property = obs_properties_add_bool(
-		group_concat, "fightrecorder_delete_after_concat",
-		" Delete Recording files after concatenation");
-
-		obs_property_set_long_description(
-		delete_after_concat_property,
-		"This setting automatically deletes the recording and replay buffer file. Only use this if you know the concatenation works with your encoding settings.");
-
-	obs_property_t *concat_output_property = obs_properties_add_path(group_concat,
-				"fightrecorder_concat_output_dir",
-				"Output Dir", OBS_PATH_DIRECTORY, NULL,
-				NULL);
-
-	obs_properties_add_group(props, "Main", "Main settings",
-				 OBS_GROUP_NORMAL, group_main);
-
-	obs_properties_add_group(props, "Concat", "Concatenation settings",
-				 OBS_GROUP_NORMAL, group_concat);
-
-	obs_properties_t *group_adv = obs_properties_create();
-
-	obs_properties_add_group(props, "Advanced", "Advanced settings",
-				 OBS_GROUP_NORMAL, group_adv);
-
-	
-	obs_property_t *group_replaybuffer = obs_properties_add_list(
-		group_adv, "fightrecorder_replay_buffer_always_on", "Replay buffer",
-		OBS_COMBO_TYPE_RADIO, OBS_COMBO_FORMAT_BOOL);
-
-	obs_property_list_add_bool(group_replaybuffer,
-				   obs_module_text("Always on"),
-				   true);
-	obs_property_list_add_bool(group_replaybuffer,
-				   obs_module_text("Start/Stop based on active Eve clients"),
-				   false);
-	
-	obs_property_set_modified_callback(concat_property,
-					   concat_property_modified);
-
-	return props;
-}
-
-bool concat_property_modified(obs_properties_t *props,
-				     obs_property_t *property,
-				     obs_data_t *settings) {
-	bool concat_enabled = obs_data_get_bool(settings, "fightrecorder_concat");
-	obs_property_t *delete_after_concat_property =
-		obs_properties_get(props, "fightrecorder_delete_after_concat");
-	obs_property_t *concat_output_dir_property =
-		obs_properties_get(props, "fightrecorder_concat_output_dir");
-	if (delete_after_concat_property) {
-		obs_property_set_enabled(delete_after_concat_property, concat_enabled);
-		obs_property_set_enabled(concat_output_dir_property,concat_enabled);
-		if (!concat_enabled) {
-			obs_data_set_bool(settings, "fightrecorder_delete_after_concat", false);
-		}
-	}
-	return true;
-}
 
 void save_replay_buffer_start_recording()
 {

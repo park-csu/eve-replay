@@ -63,7 +63,6 @@ typedef struct logfile {
 	struct logfile *next;
 } logfile_t;
 
-obs_properties_t *dummy_source_properties(void *fightrecorder_data);
 void save_replay_buffer_start_recording();
 void stop_recording();
 void open_fightrecorder_settings(void *data);
@@ -87,7 +86,6 @@ void *dummy_source_create(obs_data_t *settings, obs_source_t *source);
 void on_obs_frontend_event_exit();
 bool obs_module_load(void);
 void on_obs_frontend_event_finished_loading();
-bool concat_property_modified(obs_properties_t *props, obs_property_t *property, obs_data_t *settings);
 
 #ifdef _WIN32
 	BOOL CALLBACK EnumWindowsProc(HWND hwnd, LPARAM lParam);

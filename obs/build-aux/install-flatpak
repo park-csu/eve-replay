@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Build against the OBS headers and Qt libraries shipped in the installed app.
+set -euo pipefail
+
+app=com.obsproject.Studio
+name=obs-fightrecorder
+root=$(cd "$(dirname "$0")/.." && pwd)
+build="$root/build_flatpak"
+dest="${OBS_CONFIG_HOME:-$HOME/.var/app/$app/config/obs-studio}/plugins/$name"
+prefix=$(flatpak info --show-location "$app")/files
+runtime=$(flatpak info --show-location "$(flatpak info --show-runtime "$app")")/files
+
+if [[ ! -f "$prefix/include/obs/obs-module.h" || ! -f "$prefix/lib/cmake/Qt6Core/Qt6CoreConfig.cmake" ]]; then
+    echo 'This install requires an OBS Flatpak with libobs and Qt 6 development files.' >&2
+    exit 1
+fi
+
+# Use a fresh CMake cache after a Flatpak update. A previous deployment may
+# still exist on disk with an incompatible OBS or Qt version.
+cmake --fresh -S "$root" -B "$build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON \
+    "-DCMAKE_PREFIX_PATH=$prefix" -DCMAKE_SKIP_RPATH=ON \
+    "-DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath-link,$runtime/lib/$(uname -m)-linux-gnu"
+cmake --build "$build" --parallel
+
+# Exercise the exact FFmpeg, Qt, and C++ runtime OBS will use.
+flatpak run --unshare=network --filesystem="$build:ro" \
+    --command="$build/fightrecorder-tests" "$app"
+
+# Replace the module atomically, so updating a running OBS cannot truncate
+# the shared object it has already mapped. Preserve the user's plugin settings.
+install -d "$dest/bin/64bit" "$dest/data/locale"
+install -m 644 "$root/data/locale/en-US.ini" "$dest/data/locale/en-US.ini"
+temp=$(mktemp "$dest/bin/64bit/.fightrecorder-XXXXXX")
+trap 'rm -f "$temp"' EXIT
+install -m 755 -s "$build/$name.so" "$temp"
+mv -f "$temp" "$dest/bin/64bit/$name.so"
+echo "Installed $dest/bin/64bit/$name.so"
+echo 'Restart OBS and open Tools → Fight Recorder.'

@@ -36,7 +36,7 @@ class Voice:
             self.allowed = {
                 row["channel"]: row["since"] for row in db.execute("SELECT * FROM consent")
             }
-        self.keep_ms = max(120_000, (storage.cfg.replay_seconds + 70) * 1000)
+        self.set_replay_seconds(storage.cfg.replay_seconds)
         self.pin = None
         self.merge_deadline = 0
         self.pending = []
@@ -48,6 +48,9 @@ class Voice:
         self.error = None
         self.ready = False
         self.event_count = 0
+
+    def set_replay_seconds(self, seconds):
+        self.keep_ms = max(120_000, (seconds + 70) * 1000)
 
     def status(self):
         return {
@@ -66,14 +69,16 @@ class Voice:
         with self.storage.session() as db:
             if enable:
                 db.execute("INSERT OR IGNORE INTO consent VALUES(?,?)", (channel, utc))
-                self.allowed.setdefault(channel, utc)
             else:
                 db.execute("DELETE FROM consent WHERE channel=?", (channel,))
-                self.allowed.pop(channel, None)
-                if self.channel == channel:
-                    self.open.clear()
-                self.pending = [s for s in self.pending if s.channel != channel]
-                self.recent.clear()
+        if enable:
+            self.allowed.setdefault(channel, utc)
+        else:
+            self.allowed.pop(channel, None)
+            if self.channel == channel:
+                self.open.clear()
+            self.pending = [s for s in self.pending if s.channel != channel]
+            self.recent = {u: s for u, s in self.recent.items() if s.channel != channel}
 
     def close(self, user, at):
         s = self.open.pop(user)

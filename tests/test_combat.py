@@ -7,6 +7,7 @@ from review import media
 from review.combat import parse_line
 from review.index import Indexer
 from review.storage import index_logs
+from review.voice import Segment, Voice
 
 STAMP = round(dt.datetime(2026, 12, 13, 18, 30, 15, tzinfo=dt.UTC).timestamp() * 1000)
 PREFIX = "[ 2026.12.13 18:30:15 ] (combat) "
@@ -68,12 +69,14 @@ def test_warp_markup():
 def test_energy_events_keep_gj_separate_from_damage_and_preserve_transfer_direction():
     e = parse("55 GJ energy neutralized Pilot[T](Stiletto) - Small Energy Neutralizer II")
     assert (e.kind, e.source, e.target, e.amount) == ("energy", "Me", "Pilot", None)
-    e = parse('+20 GJ energy drained from <font size=14>Widow</font> - Small Energy Nosferatu II')
+    e = parse("+20 GJ energy drained from <font size=14>Widow</font> - Small Energy Nosferatu II")
     assert (e.kind, e.source, e.source_ship, e.target) == ("energy", None, "Widow", "Me")
     assert e.text.startswith("+20 GJ") and e.amount is None
     e = parse("-10 GJ energy drained to Pilot[T](Ishkur) - Small Energy Nosferatu II")
     assert (e.kind, e.source, e.target, e.target_ship) == ("energy", "Me", "Pilot", "Ishkur")
     assert e.text.startswith("-10 GJ") and e.amount is None
+    e = parse("+10.5 GJ energy drained from Other[T](Crow) - Small Energy Nosferatu II")
+    assert (e.kind, e.source, e.target, e.amount) == ("energy", "Other", "Me", None)
 
 
 def test_one_row_per_drone_incremental_log_and_offset(store):
@@ -98,6 +101,31 @@ def test_one_row_per_drone_incremental_log_and_offset(store):
     store.update(1, {"offset": -1200})
     assert not store.detail(1)["events"]
     assert store.library()[0]["taken"] == 0
+
+
+def test_log_rename_removal_and_restore_do_not_duplicate_hits(store, tmp_path):
+    add_fight(store, STAMP - 1000)
+    root = store.cfg.logs
+    first = root / "one.txt"
+    first.write_text("Listener: Me\n" + (PREFIX + HIT + "\n") * 2)
+
+    def damage():
+        with store.session() as db:
+            index_logs(db, root)
+        return store.library()[0]["dealt"]
+
+    assert damage() == 28
+    second = first.rename(root / "two.TXT")
+    assert damage() == 28
+    assert len(store.detail(1)["events"]) == 2
+    second.rename(tmp_path / "away.txt")
+    assert damage() == 0
+    (tmp_path / "away.txt").rename(first)
+    assert damage() == 28
+    with store.session() as db:
+        assert index_logs(db, root) == 0
+        assert index_logs(db, tmp_path / "not-mounted") == 0
+    assert len(store.detail(1)["events"]) == 2
 
 
 def test_background_discovery_only_published_files(store, monkeypatch):
@@ -137,3 +165,38 @@ def test_background_discovery_only_published_files(store, monkeypatch):
     assert len(calls) == 1
     assert not store.detail(1)["speech"]
     assert main.read_bytes() == b"recording" and final.read_bytes() == b"finished"
+    main.unlink()
+    assert not idx.scan(force=True)[0]
+    assert store.library()[0]["verified"] and store.library()[0]["replay"] == 15000
+
+
+def test_replacing_same_name_does_not_transfer_private_history(store, monkeypatch, tmp_path):
+    idx = Indexer(store)
+    video = store.cfg.recordings / "Fight session.mkv"
+    video.write_bytes(b"first")
+    os.utime(video, (1070000000, 1070000000))
+    monkeypatch.setattr(
+        media, "inspect", lambda *_: media.Media(30000, None, False, 30, 640, 360, 1, "h264")
+    )
+    monkeypatch.setattr(media, "render", lambda *_: None)
+    [(fid, timeline)], _ = idx.scan()
+    store.update(fid, {"favorite": True, "note": "private", "offset": 1000})
+    store.bookmark(fid, None, {"note": "first", "ms": 4000})
+    Voice(store).consent("123456", True, timeline.start)
+    store.save_speech(
+        fid, [Segment("12345", "Me", "123456", True, timeline.start + 500, timeline.end)]
+    )
+    original = video.rename(tmp_path / "old.mkv")
+    video.write_bytes(b"second")
+    os.utime(video, (1070000100, 1070000100))
+    [(new, _)], _ = idx.scan()
+    assert new != fid
+    [item] = store.library()
+    assert item["filename"] == video.name and not item["note"] and not item["favorite"]
+    assert item["offset"] == 0 and not item["speech_count"] and not item["bookmark_count"]
+    original.replace(video)
+    idx.scan(force=True)
+    [restored] = store.library()
+    assert restored["id"] == fid and restored["note"] == "private"
+    assert restored["offset"] == 1000 and restored["favorite"]
+    assert restored["speech_count"] == restored["bookmark_count"] == 1

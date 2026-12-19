@@ -1,5 +1,6 @@
 """One local SQLite catalog. Only speech intersecting a published fight reaches disk."""
 
+import os
 import sqlite3
 from collections import Counter
 from contextlib import contextmanager
@@ -26,6 +27,9 @@ CREATE TABLE IF NOT EXISTS fight_gaps (
 );
 CREATE TABLE IF NOT EXISTS logs (
   id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, size INTEGER, modified INTEGER, inode INTEGER
+);
+CREATE TABLE IF NOT EXISTS inactive_logs (
+  log INTEGER PRIMARY KEY REFERENCES logs(id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY, log INTEGER REFERENCES logs(id) ON DELETE CASCADE,
@@ -68,6 +72,13 @@ class Storage:
         cfg.cache.mkdir(mode=0o700, exist_ok=True)
         with self.session() as db:
             db.executescript(SCHEMA)
+            if db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                # Reparse affected v0.1.0 logs when the originals are available.
+                db.execute(
+                    """UPDATE logs SET modified=NULL WHERE id IN (
+                       SELECT log FROM events WHERE kind='other' AND text LIKE '% GJ energy %')"""
+                )
+                db.execute("PRAGMA user_version=1")
 
     @contextmanager
     def session(self):
@@ -159,10 +170,17 @@ class Storage:
 
     def save_speech(self, fid, segments):
         with self.session() as db:
+            # Consent can be revoked after the event loop hands a batch to
+            # this worker. Serialize the final policy check with the writes.
+            db.execute("BEGIN IMMEDIATE")
+            allowed = dict(db.execute("SELECT channel,since FROM consent"))
             fight = fetch(db, fid)
             axis = axis_for(db, fight)
             count = 0
             for segment in segments:
+                since = allowed.get(segment.channel)
+                if since is None or segment.start < since:
+                    continue
                 for left, right in axis.spans(segment.start, segment.end):
                     cursor = db.execute(
                         """INSERT INTO speech(
@@ -193,6 +211,25 @@ def fetch(db, fid):
     return row
 
 
+def select_media_version(db, filename, key):
+    """Keep each file's annotations on its own row across OBS profile switches.
+
+    The original catalog has a unique filename. A slash cannot occur in a
+    basename, so inactive versions can be parked under their media key without
+    rewriting the database or moving any files. Reactivate the matching row
+    before the caller upserts the current version, all in the same transaction.
+    """
+    db.execute(
+        """UPDATE fights SET filename=media_key || '/' || filename, available=0
+           WHERE filename=? AND media_key<>?""",
+        (filename, key),
+    )
+    db.execute(
+        "UPDATE fights SET filename=? WHERE filename=? AND available=0 AND media_key=?",
+        (filename, f"{key}/{filename}", key),
+    )
+
+
 def public_fight(db, row):
     item = dict(row)
     item.pop("main_key")
@@ -215,7 +252,9 @@ def events(db, fight):
     axis = axis_for(db, fight)
     offset = fight["offset"]
     rows = db.execute(
-        """SELECT * FROM events WHERE utc>=? AND utc<? ORDER BY utc,id""",
+        """SELECT * FROM events WHERE utc>=? AND utc<?
+           AND NOT EXISTS (SELECT 1 FROM inactive_logs i WHERE i.log=events.log)
+           ORDER BY utc,id""",
         (axis.start - offset, axis.end - offset),
     )
     result = []
@@ -285,12 +324,48 @@ def index_logs(db, folder):
     if not folder.is_dir():
         return 0
     files = {r["path"]: r for r in db.execute("SELECT * FROM logs")}
+    # scandir errors must not make an inaccessible directory look empty.
+    with os.scandir(folder) as entries:
+        paths = {
+            entry.path: Path(entry.path)
+            for entry in entries
+            if entry.name.lower().endswith(".txt") and entry.is_file(follow_symlinks=False)
+        }
+    inactive = {r[0] for r in db.execute("SELECT log FROM inactive_logs")}
     changed = 0
     affected = set()
-    for file in folder.glob("*.txt"):
-        if file.is_symlink() or not file.is_file():
-            continue
+
+    def affected_by(lo, hi):
+        if lo is not None:
+            affected.update(
+                r[0]
+                for r in db.execute(
+                    "SELECT id FROM fights WHERE available=1 AND end-offset>? AND start-offset<=?",
+                    (lo, hi),
+                )
+            )
+
+    def log_range(log):
+        return db.execute("SELECT min(utc),max(utc) FROM events WHERE log=?", (log,)).fetchone()
+
+    # A move or profile change must not count both the old and new paths.
+    # Retain the old rows so restoring a log does not lose its history.
+    with db:
+        for name, row in files.items():
+            log = row["id"]
+            missing = name not in paths
+            if missing == (log in inactive):
+                continue
+            if missing:
+                db.execute("INSERT INTO inactive_logs VALUES(?)", (log,))
+            else:
+                db.execute("DELETE FROM inactive_logs WHERE log=?", (log,))
+            affected_by(*log_range(log))
+            changed += 1
+    for file in paths.values():
         try:
+            if file.is_symlink() or not file.is_file():
+                continue
             stat = file.stat()
             stamp = log_stamp(stat)
             previous = files.get(str(file))
@@ -305,9 +380,7 @@ def index_logs(db, folder):
         with db:
             previous_times = (None, None)
             if previous:
-                previous_times = db.execute(
-                    "SELECT min(utc),max(utc) FROM events WHERE log=?", (previous["id"],)
-                ).fetchone()
+                previous_times = log_range(previous["id"])
                 db.execute("DELETE FROM logs WHERE id=?", (previous["id"],))
             log = db.execute(
                 "INSERT INTO logs(path,size,modified,inode) VALUES(?,?,?,?)", (str(file), *stamp)
@@ -318,13 +391,7 @@ def index_logs(db, folder):
             )
             times = [t for t in previous_times if t is not None] + [e.utc for e in rows]
             if times:
-                affected.update(
-                    r[0]
-                    for r in db.execute(
-                        "SELECT id FROM fights WHERE available=1 AND end-offset>? AND start-offset<=?",
-                        (min(times), max(times)),
-                    )
-                )
+                affected_by(min(times), max(times))
         changed += 1
     with db:
         for fid in affected:

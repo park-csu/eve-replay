@@ -4,7 +4,7 @@ import configparser
 import json
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -80,6 +80,7 @@ class Config:
     obs_logs: Path
     replay_seconds: int = 34
     port: int = DEFAULT_PORT
+    home: Path | None = field(default=None, compare=False, repr=False)
 
     @property
     def database(self):
@@ -89,12 +90,23 @@ class Config:
     def cache(self):
         return self.state / "media"
 
+    def refresh(self):
+        """Follow changes to the active OBS profile without moving live service state."""
+        if self.home is None:
+            return self
+        updated = Config.load(self.home)
+        if (updated.state, updated.port) != (self.state, self.port):
+            raise ValueError("저장소나 포트를 바꾼 경우 서비스를 다시 시작하세요.")
+        return updated
+
     @classmethod
     def load(cls, home: Path | None = None):
         home = home or Path.home()
         obs = obs_root(home)
         plugin = obs / "plugin_config/obs-fightrecorder/obs-fightrecorder.json"
         settings = json.loads(plugin.read_text(encoding="utf-8-sig")) if plugin.is_file() else {}
+        if not isinstance(settings, dict):
+            raise ValueError("Fight Recorder 설정 형식을 확인하세요.")
         profile = read_ini(obs / "user.ini").get("Basic", "ProfileDir", fallback=None)
         if not profile:
             profile = read_ini(obs / "global.ini").get("Basic", "ProfileDir", fallback="Untitled")
@@ -132,4 +144,5 @@ class Config:
             obs_logs,
             ini.getint(section, "RecRBTime", fallback=34),
             int(os.environ.get("EVE_PORT", DEFAULT_PORT)),
+            home,
         )

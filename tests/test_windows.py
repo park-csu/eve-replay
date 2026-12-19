@@ -11,7 +11,8 @@ import pytest
 
 from review import access, config, windows
 from review.config import Config
-from review.storage import log_stamp
+from review.index import Indexer
+from review.storage import Storage, log_stamp
 from review.sync import parse_obs
 
 
@@ -66,6 +67,39 @@ def test_obs_discovery(windows_home, advanced, monkeypatch):
     monkeypatch.setenv("EVE_REPLAY_HOME", str(cfg.recordings / "cache"))
     with pytest.raises(ValueError):
         Config.load(home)
+
+
+def test_running_indexer_follows_profile_and_plugin_changes(windows_home, monkeypatch):
+    home = windows_home
+    obs = home / "Roaming/obs-studio"
+    logs = home / "Gamelogs"
+    logs.mkdir()
+    monkeypatch.setenv("EVE_GAMELOGS", str(logs))
+    for name in ("A", "B"):
+        folder = obs / "basic/profiles" / name
+        folder.mkdir(parents=True)
+        (home / name).mkdir()
+        (folder / "basic.ini").write_text(
+            f"[SimpleOutput]\nFilePath={home / name}\nRecRBTime={120 if name == 'B' else 30}\n",
+            encoding="utf-8",
+        )
+    active = obs / "user.ini"
+    active.write_text("[Basic]\nProfileDir=A\n")
+    index = Indexer(Storage(Config.load(home)))
+    index.scan()
+    assert index.cfg.recordings == home / "A"
+    active.write_text("[Basic]\nProfileDir=B\n")
+    index.scan()
+    assert index.cfg.recordings == home / "B" and index.cfg.replay_seconds == 120
+    settings = obs / "plugin_config/obs-fightrecorder/obs-fightrecorder.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text("{")
+    index.scan()
+    assert "config" in index.errors and index.cfg.recordings == home / "B"
+    settings.write_text(json.dumps({"fightrecorder_concat_output_dir": str(home / "A")}))
+    index.scan()
+    assert index.cfg.recordings == home / "A" and index.cfg.originals == home / "B"
+    assert not index.errors
 
 
 def test_windows_obs_names_and_upstream_stop(tmp_path):

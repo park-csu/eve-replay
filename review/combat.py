@@ -13,7 +13,7 @@ DAMAGE = re.compile(r"^([\d,]+) (to|from) (.+)$", re.I)
 MISS = re.compile(r"^(.+?) misses (.+?) completely(?: - (.+))?[.!]?$", re.I)
 WARP = re.compile(r"^Warp (disruption|scramble) attempt from (.+?) to (.+?)[!.]?$", re.I)
 ENERGY = re.compile(
-    r"^[+-]?[\d,]+ GJ (?:energy (?:neutralized|drained))(?: (by|from|to))? (.+)$", re.I
+    r"^[+-]?[\d,]+(?:\.\d+)? GJ energy (?:neutralized|drained)(?: (by|from|to))? (.+)$", re.I
 )
 SUPPORT = re.compile(
     r"^[\d,]+ remote (?:armor repaired|shield boosted|capacitor transmitted) (to|by) (.+)$", re.I
@@ -104,13 +104,14 @@ def parse_line(line: str, observer: str | None, system: str | None = None) -> Ev
         e.source, e.source_ship = entity(m[2], raw, observer)
         e.target, e.target_ship = entity(m[3], raw, observer)
     elif m := ENERGY.match(text) or SUPPORT.match(text):
-        e.kind = "energy" if " GJ " in text else "support"
+        e.kind = "energy" if m.re is ENERGY else "support"
         person, sep, module = m[2].rpartition(" - ")
         e.module = module if sep else None
         contact, hull = entity(person if sep else m[2], raw, observer)
-        if m[1] in ("by", "from"):
+        direction = (m[1] or "").lower()
+        if direction in ("by", "from"):
             e.source, e.source_ship, e.target = contact, hull, observer
-        elif m[1] == "to" or "energy neutralized" in text:
+        elif direction == "to" or "energy neutralized" in text.lower():
             e.source, e.target, e.target_ship = observer, contact, hull
     elif "has applied bonuses to" in text:
         e.kind = "bonus"

@@ -237,6 +237,7 @@ class Dashboard:
                 self.recent_errors.append("파일 색인 오류입니다. 서비스 로그를 확인하세요.")
             finally:
                 self.scanning = False
+                self.voice.set_replay_seconds(self.index.cfg.replay_seconds)
                 self.voice.expire(now_ms(), self.index.recording, published)
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self.changed.wait(), timeout=4)

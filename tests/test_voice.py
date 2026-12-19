@@ -79,6 +79,24 @@ def test_reconnect_nickname_and_revocation(store):
     assert not v.open
 
 
+def test_revocation_invalidates_already_queued_writes(store):
+    add_fight(store, 1000)
+    v = Voice(store)
+    v.consent(CHANNEL, True, 1100)
+    state(v, 1200, ME)
+    state(v, 2400)
+    queued = v.matching(Timeline(1000, 31000), 2500)
+    assert len(queued) == 1
+    v.consent(CHANNEL, False, 2600)
+    assert store.save_speech(1, queued) == 0
+    v.consent(CHANNEL, True, 2800)
+    assert store.save_speech(1, queued) == 0
+    state(v, 3000, ME)
+    state(v, 4200)
+    assert store.save_speech(1, v.matching(Timeline(1000, 31000), 4300)) == 1
+    assert [s["start_utc"] for s in store.detail(1)["speech"]] == [3000]
+
+
 def test_memory_window_and_sleep(store):
     v = Voice(store)
     v.consent(CHANNEL, True, 0)

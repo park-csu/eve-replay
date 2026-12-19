@@ -1,11 +1,12 @@
 """Incremental inventory. Fight Recorder publishes by rename after its own validation."""
 
+import configparser
 import logging
 import time
 from dataclasses import astuple
 
 from . import media
-from .storage import fetch, index_logs, summarize
+from .storage import fetch, index_logs, select_media_version, summarize
 from .sync import ObsLogs, align
 
 logger = logging.getLogger(__name__)
@@ -25,6 +26,20 @@ class Indexer:
         self.seen = {}
 
     def scan(self, force=False):
+        try:
+            updated = self.cfg.refresh()
+        except (OSError, ValueError, TypeError, configparser.Error):
+            self.errors["config"] = "OBS 설정을 읽지 못했습니다. 마지막 설정으로 다시 시도합니다."
+        else:
+            self.errors.pop("config", None)
+            if updated != self.cfg:
+                if updated.obs_logs != self.cfg.obs_logs:
+                    self.obs = ObsLogs(updated.obs_logs)
+                self.cfg = updated
+                self.retry.clear()
+                self.seen.clear()
+                self.errors.clear()
+                force = True
         cfg = self.cfg
         recordings, self.recording = self.obs.read()
         now = time.monotonic()
@@ -44,17 +59,16 @@ class Indexer:
                 continue
             entries[path.name] = path
         with self.storage.session() as db:
-            catalog = {row["filename"]: row for row in db.execute("SELECT * FROM fights")}
+            catalog = {
+                row["filename"]: row for row in db.execute("SELECT * FROM fights WHERE available=1")
+            }
             full = force or self.last_full is None or now - self.last_full > 30
             if full:
                 self.last_full = now
                 with db:
                     for filename in catalog.keys() - entries.keys():
-                        if catalog[filename]["available"]:
-                            db.execute(
-                                "UPDATE fights SET available=0 WHERE filename=?", (filename,)
-                            )
-                            changes += 1
+                        db.execute("UPDATE fights SET available=0 WHERE filename=?", (filename,))
+                        changes += 1
             if cfg.logs.is_dir() and (
                 full
                 or self.last_logs is None
@@ -74,17 +88,18 @@ class Indexer:
                     continue
                 try:
                     key = media.identity(path)
+                    if prev and prev["media_key"] != key:
+                        # Do not show the old cached video if the replacement fails to import.
+                        with db:
+                            db.execute("UPDATE fights SET available=0 WHERE id=?", (prev["id"],))
+                        changes += 1
+                        prev = None
                     main_name = name.removeprefix("Fight ")
                     main = cfg.originals / main_name
                     main_key = (
                         media.identity(main) if main.is_file() and not main.is_symlink() else None
                     )
-                    if (
-                        prev
-                        and prev["available"]
-                        and prev["media_key"] == key
-                        and prev["main_key"] == main_key
-                    ):
+                    if prev and (prev["main_key"] == main_key or not main_key):
                         if not full or all(
                             (cfg.cache / key / f).is_file()
                             for f in ["video.mp4", "thumb.jpg"]
@@ -120,6 +135,7 @@ class Indexer:
                         break
                     media.render(path, key, cfg.cache, info, min(info.duration // 3, 12000))
                     with db:
+                        select_media_version(db, name, key)
                         fid = db.execute(
                             """INSERT INTO fights (
                             filename,media_key,main_key,duration,replay,verified,fps,width,height,

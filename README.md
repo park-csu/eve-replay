@@ -31,10 +31,10 @@ OBS 플러그인은 [JesseSwale/obs-fightrecorder 0.5.0](https://github.com/Jess
 .\scripts\windows.cmd install --with-obs
 ```
 
-- 기본 접속 주소는 [로컬 대시보드](http://127.0.0.1:8794/)다. `--tailscale`은 원격 접속을 켠다. `--no-autostart`는 로그인 시 실행을 끄고 `--no-legcord`는 Legcord 설치를 건너뛴다. 설치 옵션은 `Install.cmd --no-legcord`처럼 ZIP에서도 쓸 수 있다.
+- 기본 접속 주소는 [로컬 대시보드](http://127.0.0.1:8794/)다. `--tailscale`은 원격 접속을 켠다. `--no-autostart`는 로그인 시 실행을 끄고 `--no-legcord`는 Legcord 설치를 건너뛴다. 설치 옵션은 `.\Install.cmd --no-legcord`처럼 ZIP에서도 쓸 수 있다.
 - 이미 OBS 플러그인이 있다면 `.\scripts\windows.cmd install`로 나머지 구성요소만 설치한다. 다른 설치본의 DLL을 자동으로 덮어쓰지 않는다. OBS 33의 [플러그인 경로](https://obsproject.com/kb/legacy-plugin-developer-info)는 `%ProgramData%\obs-studio\plugins\obs-fightrecorder`다. 쓰기 권한이 필요하면 관리자 터미널에서 `.\scripts\windows.cmd obs`만 실행하고 일반 사용자로 `.\scripts\windows.cmd install`을 실행한다.
 - OBS 설정은 `%APPDATA%\obs-studio`에서, [Legcord 설정](https://github.com/Legcord/Legcord/blob/dev/src/common/flags.ts)은 `%APPDATA%\legcord`에서 읽는다. 포터블 OBS에서는 `EVE_OBS_HOME`을 `config\obs-studio` 폴더로, `EVE_OBS_PLUGINS`를 포터블 설치의 `plugins` 폴더로 지정한다.
-- ZIP에서 `Start.cmd`로 대시보드를 열고 `Stop.cmd`로 중지한다. 소스에서는 `.\scripts\windows.cmd start --open`과 `.\scripts\windows.cmd stop`을 사용한다.
+- ZIP에서 `Dashboard.cmd`로 대시보드를 열고 `Stop.cmd`로 중지한다. 소스에서는 `.\scripts\windows.cmd start --open`과 `.\scripts\windows.cmd stop`을 사용한다.
 
 ### Linux Flatpak
 

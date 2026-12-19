@@ -155,7 +155,7 @@ def application(stage):
         )
     for name, action in {
         "Install": "install --with-obs --open",
-        "Start": "start --open",
+        "Dashboard": "start --open",
         "Stop": "stop",
         "Rollback": "remove",
     }.items():
